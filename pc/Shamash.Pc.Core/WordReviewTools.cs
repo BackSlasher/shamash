@@ -72,8 +72,20 @@ public sealed class ReviewStore(string path)
 
     private readonly object _lock = new();
     private ReviewFile _data = Load(path);
+    private DateTime? _loadedWrite = WriteTime(path);
 
     public string FilePath { get; } = path;
+
+    private static DateTime? WriteTime(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path) : null;
+
+    /// <summary>Re-reads the file when it was changed or deleted since the last load or save: deleting review-sessions.json ends every sitting, even while the service runs.</summary>
+    private void ReloadIfChanged()
+    {
+        var now = WriteTime(FilePath);
+        if (now == _loadedWrite) return;
+        _data = Load(FilePath);
+        _loadedWrite = now;
+    }
 
     public static string DefaultPath()
     {
@@ -95,13 +107,18 @@ public sealed class ReviewStore(string path)
 
     public ReviewSession? Get(string fullPath)
     {
-        lock (_lock) return _data.Sessions.FirstOrDefault(s => string.Equals(KeyOf(s.Path), KeyOf(fullPath), StringComparison.OrdinalIgnoreCase));
+        lock (_lock)
+        {
+            ReloadIfChanged();
+            return _data.Sessions.FirstOrDefault(s => string.Equals(KeyOf(s.Path), KeyOf(fullPath), StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     public void Put(ReviewSession s)
     {
         lock (_lock)
         {
+            ReloadIfChanged();
             _data.Sessions.RemoveAll(x => string.Equals(KeyOf(x.Path), KeyOf(s.Path), StringComparison.OrdinalIgnoreCase));
             _data.Sessions.Add(s);
             Save();
@@ -112,6 +129,7 @@ public sealed class ReviewStore(string path)
     {
         lock (_lock)
         {
+            ReloadIfChanged();
             if (_data.Sessions.RemoveAll(x => string.Equals(KeyOf(x.Path), KeyOf(fullPath), StringComparison.OrdinalIgnoreCase)) > 0) Save();
         }
     }
@@ -127,6 +145,7 @@ public sealed class ReviewStore(string path)
             var tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(_data, Json), new UTF8Encoding(false));
             File.Move(tmp, FilePath, overwrite: true);
+            _loadedWrite = WriteTime(FilePath);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }

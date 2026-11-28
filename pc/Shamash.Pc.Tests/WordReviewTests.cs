@@ -610,3 +610,29 @@ public class WordRecoveryTests
         Assert.Equal(WordRecovery.WdAutoRecoverPath, 5);
     }
 }
+
+public sealed class ReviewStoreFileTests
+{
+    [Fact]
+    public void Deleting_the_file_while_the_store_is_alive_ends_the_sitting()
+    {
+        var dir = Directory.CreateTempSubdirectory("shamash-review");
+        try
+        {
+            var file = Path.Combine(dir.FullName, "review-sessions.json");
+            var store = new ReviewStore(file);
+            store.Put(new ReviewSession { Path = @"C:\Docs\a.docx", Name = "a.docx" });
+            Assert.NotNull(store.Get(@"C:\Docs\a.docx"));
+            Assert.True(File.Exists(file));
+
+            File.Delete(file);
+            Assert.Null(store.Get(@"C:\Docs\a.docx"));
+
+            // A file written by someone else is picked up too.
+            File.WriteAllText(file, """{"version":1,"sessions":[{"path":"C:\\Docs\\b.docx","name":"b.docx","items":[]}]}""");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(5));
+            Assert.NotNull(store.Get(@"C:\Docs\b.docx"));
+        }
+        finally { dir.Delete(true); }
+    }
+}

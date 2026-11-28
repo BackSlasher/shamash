@@ -1,6 +1,7 @@
 {
   "name": "word-review",
   "setup": [
+    "Remove-Item -Force -ErrorAction SilentlyContinue \"$env:LOCALAPPDATA\\Shamash\\review-sessions.json\"",
     "New-Item -Force -ItemType Directory \"$env:USERPROFILE\\Documents\\מאמרים\" | Out-Null; Copy-Item -Force \"\\\\host.lan\\Data\\seed\\מאמרים\\מאמר עם הערות עורך.docx\" \"$env:USERPROFILE\\Documents\\מאמרים\\\"",
     "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\word-edit.ps1\" -Path \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר עם הערות עורך.docx\""
   ],
