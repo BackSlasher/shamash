@@ -4,4 +4,7 @@ package net.backslasher.shamash
 object DebugHooks {
     /** Set by MainActivity while it exists; call on the main thread. */
     @Volatile var speak: ((String) -> Unit)? = null
+
+    /** Opens the maintenance menu as the three-finger hold does; call on the main thread. */
+    @Volatile var maintenance: (() -> Unit)? = null
 }

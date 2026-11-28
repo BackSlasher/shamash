@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
 
         val controller = viewModel.controller
         DebugHooks.speak = controller::speak
+        DebugHooks.maintenance = { viewModel.setNotice(null); menuOpen = true }
         val cues = AndroidCues(this)
         maintenance = maintenanceUnlocked
         setContent {
@@ -221,6 +222,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         DebugHooks.speak = null
+        DebugHooks.maintenance = null
         screenKeeper.stop()
         super.onDestroy()
     }

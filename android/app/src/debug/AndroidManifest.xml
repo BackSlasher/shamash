@@ -17,5 +17,12 @@
                 <action android:name="net.backslasher.shamash.SPEAK" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".ui.MaintenanceReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="net.backslasher.shamash.MAINTENANCE" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
