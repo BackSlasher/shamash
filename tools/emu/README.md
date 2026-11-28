@@ -20,3 +20,7 @@ Rootless podman uses pasta, so by default the container (and the emulator inside
 - Device owner works with no accounts on a fresh AVD: `emu.sh adb shell dpm set-device-owner net.backslasher.shamash/.kiosk.ShamashAdminReceiver`. Reinstall afterwards so policies apply in `onCreate`.
 - No snapshots: every `start` of an existing container cold-boots; `destroy` for a clean device.
 - Emulator is x86_64: the APK must contain x86_64 libs (or none).
+
+## Input and camera
+- `tools/emu/three-finger.sh [hold_s=6] [fingers=3]` synthesises a multi-finger hold with `sendevent` (needs `adb root`, done by the script). The touchscreen is `/dev/input/event2` (`virtio_input_multi_touch_1`; the other `_N` devices belong to extra displays). It is stylus-capable (no BTN_TOUCH), so a finger is "down" only while `ABS_MT_PRESSURE` > 0; without it Android sees hover only. Coordinates are 0..32767, not pixels.
+- Camera: `EMU_POSTER=<png> emu.sh start` puts the image on the virtual scene camera's view (back camera = virtualscene). Use it to scan a QR shown by the PC: crop the dialog to the QR with its quiet zone and scale to ~1000 px. The poster appears mirrored to the scanner and still decodes. The emulator only reads `Toren1BD.posters` from the SDK `resources` dir, so `start` patches it there (originals kept as `*.orig`). Position/size tune with `EMU_POSTER_POS/SIZE/ROT`. The camera cannot be moved headless (the scene ignores the orientation sensor), so the poster is placed in front of the fixed start pose.

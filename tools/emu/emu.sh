@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Disposable Android emulator (API 34, google_apis x86_64) in rootless podman.
+# EMU_POSTER=<png> emu.sh start   puts the png on the virtual scene camera's wall (back camera becomes virtualscene).
 # Usage: emu.sh start|stop|destroy|adb ...|install <apk>|screenshot <png>|
 #        power ac on|off | power capacity <n> | power status not-charging | logcat [args] | status
 set -euo pipefail
@@ -26,6 +27,23 @@ case "$cmd" in
     if exists && [ "$(podman inspect -f '{{index .Config.Labels "shamash.emu.net"}}' "$name")" != "$netspec" ]; then
       echo ">> network ports changed ($host_ports); recreating the container (AVD and SDK are kept)" >&2
       podman rm -f "$name" >/dev/null
+    fi
+    # EMU_POSTER=<png on the host>: show it on the virtual scene camera's wall (e.g. a QR code to scan; see README "Camera").
+    # The emulator reads posters only from its SDK resources dir (an Toren1BD.posters in the AVD dir is ignored), so
+    # patch poster.png and Toren1BD.posters there (originals kept as *.orig) and switch the back camera to virtualscene.
+    if [ -n "${EMU_POSTER:-}" ] && [ -d "$state/sdk/emulator/resources" ] && [ -d "$state/avd/shamash.avd" ]; then
+      res="$state/sdk/emulator/resources"
+      for f in poster.png Toren1BD.posters; do [ -f "$res/$f.orig" ] || cp "$res/$f" "$res/$f.orig"; done
+      cp "$EMU_POSTER" "$res/poster.png"
+      # Camera at the origin looking down -z; +x is screen right. These values frame a 1000 px square QR in the scanner box.
+      cat > "$res/Toren1BD.posters" <<POSTERS
+poster wall
+size ${EMU_POSTER_SIZE:-0.75 0.75}
+position ${EMU_POSTER_POS:-0.24 -0.18 -1.5}
+rotation ${EMU_POSTER_ROT:-0 0 0}
+default poster.png
+POSTERS
+      sed -i 's/^hw.camera.back *=.*/hw.camera.back = virtualscene/' "$state/avd/shamash.avd/config.ini"
     fi
     if ! exists; then
       podman run -d --name "$name" --device /dev/kvm \
