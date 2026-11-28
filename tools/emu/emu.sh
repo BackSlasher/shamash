@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Disposable Android emulator (API 34, google_apis x86_64) in rootless podman.
+# Usage: emu.sh start|stop|destroy|adb ...|install <apk>|screenshot <png>|
+#        power ac on|off | power capacity <n> | power status not-charging | logcat [args] | status
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+state="${SHAMASH_EMU_DIR:-$HOME/vm/shamash-emu}"
+name="shamash-emu"
+image="localhost/shamash-emu:$(cat "$here/Containerfile" "$here/entry.sh" | sha256sum | cut -c1-12)"
+
+running() { [ "$(podman inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; }
+exists() { podman container exists "$name"; }
+adb_() { podman exec "$name" adb -s emulator-5554 "$@"; }
+need() { running || { echo "emulator container not running; run: $0 start" >&2; exit 1; }; }
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  start)
+    podman image exists "$image" || podman build -t "$image" -f "$here/Containerfile" "$here"
+    mkdir -p "$state/sdk" "$state/avd"
+    if ! exists; then
+      podman run -d --name "$name" --device /dev/kvm \
+        -v "$state/sdk:/sdk" -v "$state/avd:/avd" "$image" >/dev/null
+    elif ! running; then
+      podman start "$name" >/dev/null
+    fi
+    echo ">> waiting for boot (first start downloads ~1.5 GB of SDK)" >&2
+    t0=$(date +%s)
+    until running && [ "$(podman exec "$name" adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+      running || { echo "container exited:" >&2; podman logs --tail 30 "$name" >&2; exit 1; }
+      [ $(( $(date +%s) - t0 )) -gt 1500 ] && { echo "boot timeout" >&2; exit 1; }
+      sleep 3
+    done
+    echo "booted in $(( $(date +%s) - t0 ))s" >&2 ;;
+  stop) podman stop -t 10 "$name" >/dev/null 2>&1 || true ;;
+  destroy)
+    podman rm -f "$name" >/dev/null 2>&1 || true
+    rm -rf "$state/avd"   # keeps the SDK cache; rm -rf "$state" to drop that too
+    ;;
+  adb) need; adb_ "$@" ;;
+  install) need; apk="${1:?apk path}"
+    podman cp "$apk" "$name:/tmp/install.apk"
+    adb_ install -t -r /tmp/install.apk ;;
+  screenshot) need; out="${1:?output png}"
+    adb_ exec-out screencap -p > "$out"; echo "$out" ;;
+  power) need
+    case "${1:-}" in
+      ac) adb_ emu power ac "${2:?on|off}" ;;
+      capacity) adb_ emu power capacity "${2:?0-100}" ;;
+      status) adb_ emu power status "${2:?charging|discharging|not-charging|full}" ;;
+      *) echo "power ac on|off | power capacity <n>" >&2; exit 2 ;;
+    esac ;;
+  logcat) need; adb_ logcat "$@" ;;
+  status) running && echo running || echo stopped ;;
+  *) sed -n '2,4p' "$0" >&2; exit 2 ;;
+esac
