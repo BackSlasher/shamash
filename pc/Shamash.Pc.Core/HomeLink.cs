@@ -46,7 +46,7 @@ public sealed class HomeKey
     }
 
     /// <summary>On Windows: drop inherited ACEs and grant only the current user. Elsewhere the 0600 create mode already did it.</summary>
-    private static void RestrictToCurrentUser(string path)
+    internal static void RestrictToCurrentUser(string path)
     {
         if (!OperatingSystem.IsWindows()) return;
         try
@@ -65,6 +65,16 @@ public sealed class HomeKey
         {
             // Best effort: the default ACL of %LocalAppData% already limits the file to the user, SYSTEM and administrators.
         }
+    }
+
+    /// <summary>Writes (or overwrites) a secret file that only the current user can read.</summary>
+    internal static void WriteRestricted(string path, byte[] data)
+    {
+        var opts = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using var fs = new FileStream(path, opts);
+        RestrictToCurrentUser(path);
+        fs.Write(data);
     }
 
     /// <summary>SubjectPublicKeyInfo PEM, as sent at registration.</summary>
@@ -106,7 +116,17 @@ public sealed record HeartbeatPhone(DateTime LastSeenAt, int BatteryLevel, bool 
 
 public sealed record HeartbeatBody(
     string Version, long UptimeSeconds, string Health, DateTime? LastTurnAt, int TurnsToday,
-    HeartbeatUsage? UsageToday, HeartbeatError? LastError, object? Phone, HeartbeatMachine? Machine);
+    HeartbeatUsage? UsageToday, HeartbeatError? LastError, object? Phone, HeartbeatMachine? Machine,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HeartbeatLink? Link = null);
+
+/// <summary>The heartbeat's <c>link</c> object (docs/home-protocol.md): where the phone can reach this PC's link server.</summary>
+public sealed record HeartbeatLink(IReadOnlyList<string> Addresses, int Port, string CertSha256, string Token);
+
+/// <summary>A one-time pairing code from the home server.</summary>
+public sealed record PairingCode(string Code, DateTimeOffset ExpiresAt);
+
+/// <summary>What the pairing dialog shows: the code plus the two ids the QR payload needs.</summary>
+public sealed record PairingOffer(string HomeUrl, string ClientId, PairingCode Code);
 
 public sealed class HomeAuthException(string message) : Exception(message);
 
@@ -177,6 +197,20 @@ public sealed class HomeClient
     /// <summary>Signed heartbeat; see <see cref="PostSignedAsync"/> for the 401 handling.</summary>
     public async Task<HeartbeatReply> HeartbeatAsync(HeartbeatBody hb, CancellationToken ct) =>
         ParseReply(await PostSignedAsync("heartbeat", JsonSerializer.SerializeToUtf8Bytes(hb, Json), ct));
+
+    /// <summary>Signed <c>POST /api/pairing</c>: a fresh pairing code (replaces any outstanding one).</summary>
+    public async Task<PairingCode> RequestPairingAsync(CancellationToken ct)
+    {
+        var bytes = await PostSignedAsync("pairing", "{}"u8.ToArray(), ct);
+        using var doc = JsonDocument.Parse(bytes);
+        var root = doc.RootElement;
+        var code = root.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+        if (string.IsNullOrEmpty(code)) throw new InvalidDataException("pairing reply has no code");
+        if (!root.TryGetProperty("expiresAt", out var e) || e.ValueKind != JsonValueKind.String
+            || !DateTimeOffset.TryParse(e.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var exp))
+            throw new InvalidDataException("pairing reply has no expiresAt");
+        return new PairingCode(code, exp);
+    }
 
     /// <summary>Signed <c>POST /api/turns</c>; returns on 200, throws otherwise.</summary>
     public Task UploadTurnsAsync(IReadOnlyList<HomeTurn> turns, CancellationToken ct) =>
@@ -432,6 +466,16 @@ public sealed class HomeLinkService : BackgroundService
         if (ok) _log.LogInformation("{Message}", msg); else _log.LogWarning("{Message}", msg);
     }
 
+    /// <summary>Asks the home server for a pairing code. Throws InvalidOperationException (message for the owner) when home is not set up.</summary>
+    public async Task<PairingOffer> RequestPairingAsync(CancellationToken ct)
+    {
+        var settings = _settings ?? ShamashSettings.LoadDefault();
+        if (string.IsNullOrEmpty(settings.HomeUrl)) throw new InvalidOperationException("homeUrl is not configured, so there is no home server to pair through.");
+        if (_client?.ClientId is not { } id) throw new InvalidOperationException("This PC is not registered with the home server yet. Wait for the first heartbeat and try again.");
+        var code = await _client.RequestPairingAsync(ct);
+        return new PairingOffer(settings.HomeUrl.TrimEnd('/'), id, code);
+    }
+
     private async Task RegisterAsync(ShamashSettings settings, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(settings.HomeEnrolToken)) throw new InvalidOperationException("not registered and homeEnrolToken is not set");
@@ -473,7 +517,8 @@ public sealed class HomeLinkService : BackgroundService
             u.Calls > 0 ? new HeartbeatUsage(u.Calls, u.Input, u.CacheWrite, u.CacheRead, u.Output) : null,
             st.LastError is { } e ? new HeartbeatError(e.At.ToUniversalTime(), e.Stage, e.Message) : null,
             st.PhoneBattery is { } pb ? new HeartbeatPhone(pb.SeenAt.ToUniversalTime(), pb.Level, pb.Charging) : null,
-            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), null));
+            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), null),
+            st.CurrentLink());
     }
 
     private static bool OfficeInstalled()

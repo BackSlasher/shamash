@@ -103,6 +103,22 @@ public class HomeLinkTests : IDisposable
     }
 
     [Fact]
+    public async Task Pairing_PostsSignedEmptyBody_AndParsesCode()
+    {
+        File.WriteAllText(Path.Combine(_dir, "home-client.json"), """{"clientId":"c_x","registeredAt":"2026-11-27T00:00:00Z"}""");
+        var key = HomeKey.LoadOrCreate(_dir);
+        var h = new FakeHandler((r, b) => Ok("""{"code":"K7M2QX9A","expiresAt":"2026-11-28T10:10:00Z"}"""));
+        var client = new HomeClient(new HttpClient(h), new Uri("https://home.example/"), _dir, key);
+        var code = await client.RequestPairingAsync(default);
+        Assert.Equal("K7M2QX9A", code.Code);
+        Assert.Equal(new DateTimeOffset(2026, 11, 28, 10, 10, 0, TimeSpan.Zero), code.ExpiresAt);
+        var (req, body) = h.Calls.Single();
+        Assert.Equal("https://home.example/api/pairing", req.RequestUri!.ToString());
+        Assert.Equal("{}", Encoding.UTF8.GetString(body));
+        Assert.Equal("c_x", req.Headers.GetValues("X-Shamash-Client").Single());
+    }
+
+    [Fact]
     public async Task Heartbeat401_ReregistersOnce()
     {
         File.WriteAllText(Path.Combine(_dir, "home-client.json"), """{"clientId":"c_old"}""");

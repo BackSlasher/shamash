@@ -33,7 +33,7 @@ internal sealed class StatusForm : Form
         buttons.Controls.Add(MakeButton("Check for updates", () => ServiceStatus.Instance.RequestUpdateCheck()));
         buttons.Controls.Add(MakeButton("Copy diagnostics", CopyDiagnostics));
 
-        var top = new Panel { Dock = DockStyle.Top, Height = 170, Padding = new Padding(8) };
+        var top = new Panel { Dock = DockStyle.Top, Height = 230, Padding = new Padding(8) };
         top.Controls.Add(_info);
 
         Controls.Add(_log);
@@ -59,6 +59,12 @@ internal sealed class StatusForm : Form
         sb.AppendLine($"Version: {s.Version}");
         sb.AppendLine($"Started: {s.StartedAt:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine(s.LinkError is not null ? $"Link error: {s.LinkError}" : $"Link: {s.LinkUrl ?? "not listening yet"}");
+        if (s.CurrentLink() is { } link)
+        {
+            sb.AppendLine($"Link port: {link.Port}; addresses: {(link.Addresses.Count > 0 ? string.Join(", ", link.Addresses) : "none found")}");
+            sb.AppendLine($"Certificate SHA-256: {link.CertSha256}");
+            sb.AppendLine($"Link token: {(link.Token.Length > 4 ? link.Token[..4] : link.Token)}…");
+        }
         sb.AppendLine(PhoneBattery.StatusLine(s.PhoneBattery));
         sb.AppendLine($"Config: {s.ConfigSummary ?? "-"}");
         sb.AppendLine($"Active turns: {s.ActiveTurns}");

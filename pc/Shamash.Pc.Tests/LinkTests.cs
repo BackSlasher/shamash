@@ -109,16 +109,14 @@ public class LinkTests
     [Fact]
     public async Task Server_AcksFramesAndSummarises()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "shamash-link-" + Guid.NewGuid().ToString("N"));
-        await using var server = new LinkServer(NullLoggerFactory.Instance, "http://127.0.0.1:0", dir);
+        await using var kit = new LinkKit();
+        var server = kit.Server;
+        var dir = kit.Dir;
         await server.StartAsync();
-        var uri = new Uri(server.BoundUrl!.Replace("http://", "ws://") + "/");
-        using var ws = new ClientWebSocket();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await ws.ConnectAsync(uri, cts.Token);
+        using var ws = await kit.ConnectAsync(cts.Token);
 
-        async Task SendText(string s) =>
-            await ws.SendAsync(Encoding.UTF8.GetBytes(s), WebSocketMessageType.Text, true, cts.Token);
+        async Task SendText(string s) => await kit.SendTokenAsync(ws, s, cts.Token);
         async Task<JsonDocument> Recv()
         {
             var buf = new byte[4096];
@@ -153,7 +151,66 @@ public class LinkTests
         var wavs = Directory.GetFiles(dir, "pclink-*.wav");
         Assert.Single(wavs);
         Assert.Equal(44 + 9600, new FileInfo(wavs[0]).Length);
-        Directory.Delete(dir, true);
+    }
+
+    [Fact]
+    public async Task Auth_MissingOrWrongToken_IsRejectedAndClosed()
+    {
+        foreach (var message in new[] { """{"type":"hello","sampleRate":16000}""", LinkKit.WithToken("""{"type":"hello","sampleRate":16000}""", "wrong"), """{"type":"tool","name":"x","input":{}}""", """{"type":"reset"}""" })
+        {
+            var logs = new ListLoggerFactory();
+            await using var kit = new LinkKit(logs: logs);
+            await kit.StartAsync();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var ws = await kit.ConnectAsync(cts.Token);
+            await LinkKit.SendAsync(ws, message, cts.Token);
+            var buf = new byte[4096];
+            var r = await ws.ReceiveAsync(buf, cts.Token);
+            using var doc = JsonDocument.Parse(buf.AsMemory(0, r.Count));
+            Assert.Equal("error", doc.RootElement.GetProperty("type").GetString());
+            Assert.Equal("auth", doc.RootElement.GetProperty("stage").GetString());
+            Assert.Equal("bad token", doc.RootElement.GetProperty("message").GetString());
+            r = await ws.ReceiveAsync(buf, cts.Token);
+            Assert.Equal(WebSocketMessageType.Close, r.MessageType);
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, cts.Token);
+            await kit.Server.StopAsync();
+            string[] warn; lock (logs.Lines) warn = [.. logs.Lines.Where(l => l.Contains("bad token"))];
+            Assert.Single(warn);
+            Assert.DoesNotContain("wrong", warn[0]);
+        }
+    }
+
+    [Fact]
+    public async Task Auth_AudioBeforeAcceptedHello_IsIgnored_AndTokenNeverLogged()
+    {
+        var logs = new ListLoggerFactory();
+        await using var kit = new LinkKit(logs: logs);
+        await kit.StartAsync();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var ws = await kit.ConnectAsync(cts.Token);
+        await ws.SendAsync(Build(0, 1, new byte[3200]), WebSocketMessageType.Binary, true, cts.Token); // no ack expected
+        await kit.SendTokenAsync(ws, """{"type":"hello","sampleRate":16000}""", cts.Token);
+        await ws.SendAsync(Build(1, 2, new byte[3200]), WebSocketMessageType.Binary, true, cts.Token);
+        var buf = new byte[4096];
+        var r = await ws.ReceiveAsync(buf, cts.Token);
+        using var ack = JsonDocument.Parse(buf.AsMemory(0, r.Count));
+        Assert.Equal(1u, ack.RootElement.GetProperty("seq").GetUInt32());
+        await LinkKit.SendAsync(ws, """{"type":"end"}""", cts.Token);
+        await ws.ReceiveAsync(buf, cts.Token); // summary
+        await ws.ReceiveAsync(buf, cts.Token); // close
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, cts.Token);
+        await kit.Server.StopAsync();
+        lock (logs.Lines) Assert.DoesNotContain(logs.Lines, l => l.Contains(LinkKit.Token));
+        lock (logs.Lines) Assert.Contains(logs.Lines, l => l.StartsWith("link: hello from"));
+    }
+
+    [Fact]
+    public async Task Tls_ClientWithWrongPin_CannotConnect()
+    {
+        await using var kit = new LinkKit();
+        await kit.StartAsync();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await Assert.ThrowsAnyAsync<Exception>(() => kit.ConnectAsync(cts.Token, pin: new string('0', 64)));
     }
 
     private sealed class FakeTool(Func<JsonElement, string> run) : IAgentTool
@@ -169,13 +226,12 @@ public class LinkTests
 
     private static async Task<JsonDocument> Send(TurnPipeline pipe, string message)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "shamash-link-" + Guid.NewGuid().ToString("N"));
-        await using var server = new LinkServer(NullLoggerFactory.Instance, "http://127.0.0.1:0", dir, pipe);
+        await using var kit = new LinkKit(pipe);
+        var server = kit.Server;
         await server.StartAsync();
-        using var ws = new ClientWebSocket();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await ws.ConnectAsync(new Uri(server.BoundUrl!.Replace("http://", "ws://") + "/"), cts.Token);
-        await ws.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, cts.Token);
+        using var ws = await kit.ConnectAsync(cts.Token);
+        await kit.SendTokenAsync(ws, message, cts.Token);
         var buf = new byte[65536];
         var r = await ws.ReceiveAsync(buf, cts.Token);
         var doc = JsonDocument.Parse(buf.AsMemory(0, r.Count));

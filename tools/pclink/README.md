@@ -31,7 +31,7 @@ RTT = ack receive time minus the frame's `tPhone`, both on the phone's `SystemCl
 
 ## Protocol
 
-One WebSocket connection per probe, `ws://host:8777/`.
+One WebSocket connection per probe, `wss://host:8777/` against the PC service (TLS, self-signed, token in the first message: see `docs/link-protocol.md`; `tools/pclink/server.py` itself still speaks plain `ws://`).
 
 1. Phone, text: `{"type":"hello","sampleRate":16000,"seconds":N,"device":"<model>"}`
 2. Phone, binary frames: 4-byte big-endian uint32 `seq`, 8-byte big-endian int64 phone send time in ms (`SystemClock.elapsedRealtime`), then raw 16-bit little-endian mono PCM (3200 bytes = 100 ms).

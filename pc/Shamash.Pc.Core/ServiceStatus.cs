@@ -18,6 +18,14 @@ public sealed class ServiceStatus
     public string? LinkError { get; private set; }
     public string? ConfigSummary { get; private set; }
 
+    /// <summary>Set by the link host while the link server runs; returns what the heartbeat and the status window show. Null provider or result means no link.</summary>
+    public Func<HeartbeatLink?>? LinkProvider { get; set; }
+
+    public HeartbeatLink? CurrentLink()
+    {
+        try { return LinkProvider?.Invoke(); } catch { return null; }
+    }
+
     public int ActiveTurns { get; private set; }
     public DateTime? LastTurnAt { get; private set; }
     public string? LastTurnSummary { get; private set; }

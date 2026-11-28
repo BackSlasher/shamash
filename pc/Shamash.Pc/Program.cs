@@ -60,14 +60,15 @@ internal static class Program
             builder.Services.AddHostedService<UpdateService>();
             builder.Services.AddHostedService<HeartbeatService>();
             builder.Services.AddHostedService<LinkHostedService>();
-            builder.Services.AddHostedService<HomeLinkService>();
+            builder.Services.AddSingleton<HomeLinkService>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<HomeLinkService>());
             using var host = builder.Build();
             host.Start();
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-            using var tray = new TrayApp(dataDir, host.Services.GetRequiredService<IHostApplicationLifetime>());
+            using var tray = new TrayApp(dataDir, host.Services.GetRequiredService<IHostApplicationLifetime>(), host.Services.GetRequiredService<HomeLinkService>());
             Application.Run(tray);
 
             Log.Information("Quit from the tray menu; stopping");

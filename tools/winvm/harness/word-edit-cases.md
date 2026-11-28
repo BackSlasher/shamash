@@ -3,7 +3,7 @@
 Run by the maintainer on the VM, no model involved. Tools are called straight through the link:
 
 ```
-tools/pclink/client.sh ws://127.0.0.1:8777/ --tool <name> '<json>'
+tools/pclink/client.sh wss://127.0.0.1:8777/ --insecure --tool <name> '<json>'
 ```
 
 ## Setup
@@ -174,7 +174,7 @@ tools/winvm/ssh.sh 'Stop-Process -Name WINWORD -Force'
 # start Word normally in the interactive session (a COM-started Word does not show the pane); the task needs the full path ("winword.exe" alone gives 0x80070002)
 tools/winvm/ssh.sh 'schtasks /Create /TN shamash-test-open /TR "C:\PROGRA~1\MICROS~1\Office16\WINWORD.EXE" /SC ONCE /ST 00:00 /F | Out-Null; schtasks /Run /TN shamash-test-open | Out-Null; Start-Sleep 12'
 # Word 2016 starts on its Start screen ("Word has recovered files that you might want to keep" + the link "Show Recovered Files"), not on Document1 with the pane: click that link
-tools/pclink/client.sh ws://127.0.0.1:8777/ --tool click_control '{"window":"Word","name":"Show Recovered Files","kind":"link"}'
+tools/pclink/client.sh wss://127.0.0.1:8777/ --insecure --tool click_control '{"window":"Word","name":"Show Recovered Files","kind":"link"}'
 ```
 
 After the click Word shows an empty `Document1` and the Document Recovery pane on the side (the Start screen offer is NOT the pane and the tools do not report it). Then:

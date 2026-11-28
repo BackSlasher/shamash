@@ -4,7 +4,7 @@ A .NET 10 Generic Host worker for the Windows PC. Currently a placeholder that p
 
 ## Contents
 
-- `Shamash.Pc.Core/` - the logic (net10.0 library, unit tested); `Shamash.Pc/` - the Windows host (WinExe, WinForms tray icon and status window: `TrayApp`, `StatusForm`, `TrayPromotion`). The list below is the logic in Core except `Program.cs`.
+- `Shamash.Pc.Core/` - the logic (net10.0 library, unit tested); `Shamash.Pc/` - the Windows host (WinExe, WinForms tray icon and status window: `TrayApp`, `StatusForm`, `PairForm`, `TrayPromotion`). The list below is the logic in Core except `Program.cs`.
 - `Shamash.Pc/` - the app. `Program.cs` calls `VelopackApp.Build().Run()` first, then starts the host.
   - `UpdateService` - on startup and every 6 hours checks `https://github.com/BackSlasher/shamash` (GitHub Releases, stable only) via Velopack. If an update exists it is downloaded, then applied with `ApplyUpdatesAndRestart` only inside the update window. If `UpdateManager.IsInstalled` is false it logs "not installed via Velopack, skipping updates" and does nothing.
   - `UpdateWindow` - pure static-style parsing/containment logic (unit tested).
@@ -134,7 +134,7 @@ Prompt caching: the system prompt (a text block) and the last tool definition ca
 
 The four window tools (`WindowTools.cs`, all P/Invoke in `WindowNative`) resolve `path` like `read_document` (same guard, shared `ReadDocumentTool.Resolve`) and return `error: Windows only` on other systems.
 
-Test aid, text turns: with `allowTextTurns` true in config.json (or `SHAMASH_ALLOW_TEXT_TURNS=1`; default false) a conversation `hello` carrying `"text"` skips STT and uses the text as the transcript (see `docs/link-protocol.md`). Drive it without a phone: `tools/pclink/client.sh ws://<pc>:8777/ --text "תפתח את המכתב לעירייה"`. Add `"noTts": true` to that hello (`client.sh ... --text "..." --no-tts`) to skip speech synthesis for the turn (reply text and `done` only, no audio, no TTS cost).
+Test aid, text turns: with `allowTextTurns` true in config.json (or `SHAMASH_ALLOW_TEXT_TURNS=1`; default false) a conversation `hello` carrying `"text"` skips STT and uses the text as the transcript (see `docs/link-protocol.md`). Drive it without a phone: `tools/pclink/client.sh wss://<pc>:8777/ --insecure --text "תפתח את המכתב לעירייה"`. Add `"noTts": true` to that hello (`client.sh ... --text "..." --no-tts`) to skip speech synthesis for the turn (reply text and `done` only, no audio, no TTS cost).
 
 How search works: on Windows it queries the Windows Search index through OLE DB (`Provider=Search.CollatorDSO`, table `SYSTEMINDEX`, one `SCOPE='file:<root>'` per document root; `CONTAINS` prefix match of all words ANDed, or `FREETEXT` of the whole query (catches Hebrew prefixed forms such as `העות` for `העות'מאנית`), or all words in the file name via `LIKE`; newest first). Claude keeps no index of its own. Words are split on whitespace, apostrophes, geresh, gershayim, quotes and hyphens. Search is index only: if the index throws (E_FAIL for a minute after boot, provider missing, not Windows) the tool returns a hard `error: ` saying the Windows Search index is not available right now, and the model tells the user plainly ("אינדקס החיפוש לא זמין כרגע, נסה שוב בעוד דקה") without guessing file names; there is no folder walk or other fallback. An index that answers with nothing gives `no documents found`. The index can lag deletions, so hits whose file no longer exists on disk are dropped and a trailing `(index entries for files that no longer exist were ignored: N)` line says so. `documentRoots` stays the scope filter. Hebrew is plain UTF-16 end to end. The tool description tells the model to give Hebrew words without prefix letters and to retry once with another form before saying a file does not exist.
 
@@ -186,7 +186,7 @@ Translation: `translate_document` reads the document and sends the non-empty par
 
 ## Phone link probe
 
-Port of `tools/pclink/server.py`: Kestrel (ASP.NET Core, framework reference, no extra packages) runs inside the Generic Host and serves a WebSocket at `ws://<host>:8777/` (plain ws for now). Port from `SHAMASH_LINK_PORT`. If the port cannot be bound it logs "link: failed to start" and the rest of the service keeps running.
+Port of `tools/pclink/server.py`: Kestrel (ASP.NET Core, framework reference, no extra packages) runs inside the Generic Host and serves a WebSocket at `wss://<host>:8777/`, TLS only (the self-signed certificate and the shared link token come from `LinkIdentity`: `%LocalAppData%\Shamash\link-cert.pfx` and `link.json`, or the `linkToken` setting / `SHAMASH_LINK_TOKEN`; see `docs/link-protocol.md`, "Transport and authentication (v2)"). The first text message on a socket must carry `"token"`, otherwise the PC answers `{"type":"error","stage":"auth","message":"bad token"}` and closes. Port from `SHAMASH_LINK_PORT`. The heartbeat reports addresses, port, certificate fingerprint and token to the home server (`link` object); the tray menu "Pair phone…" asks the home server for a one-time code (`POST /api/pairing`) and shows it as a QR code (`shamash://pair?home=…&pc=…&code=…`) and text; the Status window shows port, addresses, fingerprint and the masked token. If the port cannot be bound it logs "link: failed to start" and the rest of the service keeps running.
 
 Protocol:
 
@@ -198,7 +198,7 @@ Protocol:
 The PCM is written to `%LocalAppData%\Shamash\pclink\pclink-yyyyMMdd-HHmmss.wav` (`.\pclink` if LocalAppData is unavailable), mono 16-bit at the hello's sample rate. Log lines (Information):
 
 ```
-link: listening on http://0.0.0.0:8777
+link: listening on https://0.0.0.0:8777 (certificate <sha256>)
 link: hello from <ip:port>: {"type":"hello",...}
 link: peer=<ip:port> frames=N bytes=N audio=S.SSs wall=S.SSs gaps=N interarrival_ms(min/med/max)=a/b/c
 ```
@@ -206,14 +206,14 @@ link: peer=<ip:port> frames=N bytes=N audio=S.SSs wall=S.SSs gaps=N interarrival
 Test from the Android debug build (one quoted string, because adb joins its arguments with spaces):
 
 ```
-adb shell "am broadcast -a net.backslasher.shamash.PCLINK_PROBE -p net.backslasher.shamash --es url ws://<pc-ip>:8777/ --ei seconds 10"
+adb shell "am broadcast -a net.backslasher.shamash.PCLINK_PROBE -p net.backslasher.shamash --es url wss://<pc-ip>:8777/ --ei seconds 10"
 ```
 
 ### Direct tool invocation (test aid)
 
 With `allowTextTurns` on, a text message `{"type":"tool","name":"<tool>","input":{...}}` runs one tool from the conversation's tool list directly (no model, STT or TTS, 25 s timeout) and gets `{"type":"tool_result","name":...,"ms":N,"result":"..."}` or an `error` back, then the socket closes. With the setting off it is refused. For asserting Office/COM behaviour on the VM:
 
-    tools/pclink/client.sh ws://127.0.0.1:8777/ --tool is_document_open '{"path":"Desktop/Reading list.docx"}'
+    tools/pclink/client.sh wss://127.0.0.1:8777/ --insecure --tool is_document_open '{"path":"Desktop/Reading list.docx"}'
 
 Prints the result verbatim; exit 0 result, 2 error, 3 unknown tool.
 
@@ -305,7 +305,7 @@ Verified 2026-11-27 evening against the server container (`home/`, `podman build
 
 ## Verified end to end with the phone (2026-11-26)
 
-- v0.1.4 (the first build with the link server) was published while the VM app ran 0.1.3 with `SHAMASH_UPDATE_NOW=1` and one-minute checks: "Applying update 0.1.4 and restarting" at 09:55:55, "link: listening on http://0.0.0.0:8777" from the 0.1.4 process at 09:56:01. The inbound port rule had been added beforehand with the PowerShell line below (Private profile, which is what the VM's network is). Kestrel bound 0.0.0.0:8777 as the normal user with no URL ACL.
+- v0.1.4 (the first build with the link server) was published while the VM app ran 0.1.3 with `SHAMASH_UPDATE_NOW=1` and one-minute checks: "Applying update 0.1.4 and restarting" at 09:55:55, "link: listening on https://0.0.0.0:8777 (certificate <sha256>)" from the 0.1.4 process at 09:56:01. The inbound port rule had been added beforehand with the PowerShell line below (Private profile, which is what the VM's network is). Kestrel bound 0.0.0.0:8777 as the normal user with no URL ACL.
 - The Pixel 7 Pro (debug build, on the same Wi-Fi) ran the probe against the VM through the host's published port: 100 frames, 100 acks, RTT min/median/max/p95 10/19/137/35 ms, no gaps. The VM logged the hello with the phone's real LAN address and wrote `pclink-20261126-095707.wav`, 10.00 s of 16 kHz mono, which held real room audio (nobody spoke; RMS 86, peak 525).
 
 ## Verified on Windows 11 with real ElevenLabs calls (2026-11-26, v0.1.6, `llm=echo`)
@@ -330,7 +330,7 @@ Verified 2026-11-27 evening against the server container (`home/`, `podman build
 ## Verified: 0.1.8 tray host (2026-11-27, clean `win11-base` VM, local pack)
 
 - `Setup.exe --silent` exit 0; task Ready; exactly one `Shamash.Pc` process, SessionId 1; no console window on the desktop (screenshot).
-- Config line `elevenLabsKey=true anthropicApiKey=true llm=claude` and `link: listening on http://0.0.0.0:8777` in the log.
+- Config line `elevenLabsKey=true anthropicApiKey=true llm=claude` and `link: listening on https://0.0.0.0:8777 (certificate <sha256>)` in the log.
 - One conversation turn from the host (`--fast`): transcript at 6.3 s, reply at 8.6 s, done at 10.0 s.
 - `Update.exe --uninstall --silent` removed the task and the process; reinstall worked.
 - Icon promotion (fresh restore, 40 s after install): `NotifyIconSettings` entry for `current\Shamash.Pc.exe` has `IsPromoted=1`; log shows `tray: promoted icon` 1.1 s after `link: listening`; the green disc is on the taskbar between the chevron and the cloud icon. A second turn: transcript 1.4 s, reply 3.8 s, done 5.1 s.

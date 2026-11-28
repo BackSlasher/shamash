@@ -18,13 +18,16 @@ internal sealed class TrayApp : ApplicationContext
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
     private readonly Dictionary<ServiceStatus.Health, Icon> _icons = new();
     private readonly string _dataDir;
+    private readonly HomeLinkService _home;
+    private PairForm? _pair;
     private StatusForm? _form;
     private ServiceStatus.Health? _shown;
     private int _promoteTries;
 
-    public TrayApp(string dataDir, IHostApplicationLifetime lifetime)
+    public TrayApp(string dataDir, IHostApplicationLifetime lifetime, HomeLinkService home)
     {
         _dataDir = dataDir;
+        _home = home;
         var status = ServiceStatus.Instance;
 
         _title = new ToolStripMenuItem($"Shamash {ShortVersion(status.Version)}") { Enabled = false };
@@ -32,6 +35,7 @@ internal sealed class TrayApp : ApplicationContext
         _menu.Items.Add(_title);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem("Status…", null, (_, _) => ShowStatus()));
+        _menu.Items.Add(new ToolStripMenuItem("Pair phone…", null, (_, _) => ShowPair()));
         _menu.Items.Add(new ToolStripMenuItem("Open log folder", null, (_, _) => OpenFolder(Path.Combine(_dataDir, "logs"))));
         _menu.Items.Add(new ToolStripMenuItem("Open recordings folder", null, (_, _) => OpenFolder(Path.Combine(_dataDir, "pclink"))));
         _menu.Items.Add(_update);
@@ -89,6 +93,14 @@ internal sealed class TrayApp : ApplicationContext
         _form.Show();
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
         _form.Activate();
+    }
+
+    private void ShowPair()
+    {
+        if (_pair is null || _pair.IsDisposed) _pair = new PairForm(_home);
+        _pair.Show();
+        if (_pair.WindowState == FormWindowState.Minimized) _pair.WindowState = FormWindowState.Normal;
+        _pair.Activate();
     }
 
     private void Quit()
@@ -155,6 +167,7 @@ internal sealed class TrayApp : ApplicationContext
             _icon.Dispose();
             _menu.Dispose();
             _form?.Dispose();
+            _pair?.Dispose();
         }
         base.Dispose(disposing);
     }

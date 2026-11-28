@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -7,6 +8,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -14,8 +17,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Shamash.Pc;
 
-/// <summary>Phone-link probe server (port of tools/pclink/server.py): Kestrel + WebSocket at "/".</summary>
-public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string outDir, TurnPipeline? pipeline = null) : IAsyncDisposable
+/// <summary>Phone-link server: Kestrel, HTTPS only (self-signed certificate from <see cref="LinkIdentity"/>), WebSocket at "/", token on the first message.</summary>
+public sealed class LinkServer(ILoggerFactory loggerFactory, int port, string outDir, LinkIdentity identity, TurnPipeline? pipeline = null) : IAsyncDisposable
 {
     public const int DefaultPort = 8777;
     public const int MaxMessageBytes = 1 << 20;
@@ -37,12 +40,19 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string 
     /// <summary>First bound address after start (useful when listening on port 0).</summary>
     public string? BoundUrl { get; private set; }
 
+    /// <summary>The port actually bound (differs from the requested one when that was 0).</summary>
+    public int BoundPort { get; private set; }
+
     public async Task StartAsync(CancellationToken ct = default)
     {
         var b = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
         b.Logging.ClearProviders();
         b.Services.AddSingleton(loggerFactory);
-        b.WebHost.UseUrls(url);
+        b.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Any, port, l =>
+        {
+            l.Protocols = HttpProtocols.Http1;
+            l.UseHttps(identity.Certificate);
+        }));
         var app = b.Build();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.Map("/", async (HttpContext ctx) =>
@@ -60,7 +70,8 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string 
         await app.StartAsync(ct);
         _app = app;
         BoundUrl = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
-        _log.LogInformation("link: listening on {Url}", url);
+        BoundPort = BoundUrl is not null && Uri.TryCreate(BoundUrl, UriKind.Absolute, out var bu) ? bu.Port : port;
+        _log.LogInformation("link: listening on https://0.0.0.0:{Port} (certificate {Sha})", BoundPort, identity.CertSha256);
     }
 
     public async Task StopAsync(CancellationToken ct = default)
@@ -81,6 +92,7 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string 
         var stats = new LinkSessionStats();
         var buf = new byte[64 * 1024];
         var conversation = false;
+        var authed = false;
         string? helloText = null;
         var helloNoTts = false;
         var stamp = DateTime.Now;
@@ -111,6 +123,18 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string 
                     if (!TryParseJson(msg.GetBuffer().AsSpan(0, (int)msg.Length), out var type, out var root)) continue;
                     using (root)
                     {
+                        if (!authed)
+                        {
+                            var presented = root!.RootElement.ValueKind == JsonValueKind.Object && root.RootElement.TryGetProperty("token", out var tk)
+                                && tk.ValueKind == JsonValueKind.String ? tk.GetString() : null;
+                            if (!identity.TokenMatches(presented))
+                            {
+                                _log.LogWarning("link: bad token from {Peer}; closing", peer);
+                                await RejectAsync(ws);
+                                return;
+                            }
+                            authed = true;
+                        }
                         if (type == "hello")
                         {
                             if (root!.RootElement.TryGetProperty("sampleRate", out var sr) && sr.TryGetInt32(out var v) && v > 0) rate = v;
@@ -122,7 +146,7 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string 
                             if (PhoneBattery.FromHello(root.RootElement, DateTime.Now) is { } battery && ServiceStatus.Instance.PhoneReported(battery))
                                 _log.LogInformation("phone: {Battery}", battery.Describe());
                             if (conversation && !wasConversation) ServiceStatus.Instance.TurnStarted();
-                            _log.LogInformation("link: hello from {Peer}: {Hello}", peer, Encoding.UTF8.GetString(msg.GetBuffer(), 0, (int)msg.Length));
+                            _log.LogInformation("link: hello from {Peer}: {Hello}", peer, WithoutToken(root.RootElement));
                         }
                         else if (type == "tool")
                         {
@@ -165,6 +189,7 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string 
                     continue;
                 }
 
+                if (!authed) continue;
                 var now = sw.Elapsed.TotalMilliseconds;
                 if (!LinkFrame.TryParse(msg.GetBuffer().AsMemory(0, (int)msg.Length), out var f)) continue;
                 stats.Add(f.Seq, f.Pcm.Length, now);
@@ -236,6 +261,32 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, string url, string 
         _log.LogInformation("link: peer={Peer} frames={Frames} bytes={Bytes} audio={Audio}s wall={Wall}s gaps={Gaps} interarrival_ms(min/med/max)={Jit}",
             peer, stats.Frames, stats.Bytes, secs.ToString("F2", CultureInfo.InvariantCulture),
             sw.Elapsed.TotalSeconds.ToString("F2", CultureInfo.InvariantCulture), stats.Gaps, jit);
+    }
+
+    private static async Task RejectAsync(WebSocket ws)
+    {
+        try
+        {
+            await ws.SendAsync(Encoding.UTF8.GetBytes(TurnJson.Message("error", ("stage", "auth"), ("message", "bad token"))), WebSocketMessageType.Text, true, CancellationToken.None);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await ws.CloseAsync(WebSocketCloseStatus.PolicyViolation, "bad token", cts.Token);
+        }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException) { }
+    }
+
+    /// <summary>The message as compact JSON without its "token" (the token never reaches a log).</summary>
+    private static string WithoutToken(JsonElement msg)
+    {
+        if (msg.ValueKind != JsonValueKind.Object) return "";
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            foreach (var p in msg.EnumerateObject())
+                if (p.Name != "token") p.WriteTo(w);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
     }
 
     /// <summary>Test aid: clear the conversation history, reply reset_ok, close. Needs allowTextTurns.</summary>
@@ -383,24 +434,48 @@ public sealed class LinkHostedService(ILoggerFactory loggerFactory, DesktopServi
         log.LogInformation("config: documentRoots={Count}", settings.DocumentRoots.Count);
         ServiceStatus.Instance.SetConfig(settings.Describe());
         var pipeline = TurnPipeline.Create(settings, SharedHttp.Client, loggerFactory, desktop);
-        var url = $"http://0.0.0.0:{LinkServer.PortFromEnvironment()}";
-        _server = new LinkServer(loggerFactory, url, LinkServer.DefaultOutDir(), pipeline);
+        _server = null;
         try
         {
-            await _server.StartAsync(ct);
-            ServiceStatus.Instance.SetLink(url, null);
+            var identity = LinkIdentity.LoadOrCreate(HomeKey.DefaultDir(), settings.LinkToken, loggerFactory.CreateLogger<LinkIdentity>());
+            var server = new LinkServer(loggerFactory, LinkServer.PortFromEnvironment(), LinkServer.DefaultOutDir(), identity, pipeline);
+            _server = server;
+            await server.StartAsync(ct);
+            var homeHost = Uri.TryCreate(settings.HomeUrl, UriKind.Absolute, out var hu) ? hu.Host : null;
+            var cache = new CachedLink(() => LinkAddresses.Discover(homeHost));
+            ServiceStatus.Instance.LinkProvider = () => new HeartbeatLink(cache.Get(), server.BoundPort, identity.CertSha256, identity.Token);
+            ServiceStatus.Instance.SetLink($"https://0.0.0.0:{server.BoundPort}", null);
         }
         catch (Exception e)
         {
             // A busy port must not take down updates and heartbeat.
             loggerFactory.CreateLogger<LinkHostedService>().LogError(e, "link: failed to start");
+            ServiceStatus.Instance.LinkProvider = null;
             ServiceStatus.Instance.SetLink(null, e.Message);
+            if (_server is { } failed) await failed.DisposeAsync();
             _server = null;
+        }
+    }
+
+    /// <summary>Address discovery costs a few system calls; the status window asks every second.</summary>
+    private sealed class CachedLink(Func<IReadOnlyList<string>> discover)
+    {
+        private readonly object _lock = new();
+        private IReadOnlyList<string> _value = [];
+        private DateTime _at = DateTime.MinValue;
+        public IReadOnlyList<string> Get()
+        {
+            lock (_lock)
+            {
+                if (DateTime.UtcNow - _at > TimeSpan.FromSeconds(30)) { _value = discover(); _at = DateTime.UtcNow; }
+                return _value;
+            }
         }
     }
 
     public async Task StopAsync(CancellationToken ct)
     {
+        ServiceStatus.Instance.LinkProvider = null;
         if (_server is { } s) { await s.StopAsync(ct); await s.DisposeAsync(); }
     }
 }

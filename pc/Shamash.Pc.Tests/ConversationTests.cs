@@ -210,14 +210,14 @@ public class ConversationTests
     [Fact]
     public async Task Server_ConversationOverWebSocket()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "shamash-conv-" + Guid.NewGuid().ToString("N"));
         var p = Pipeline(Stt("שלום עולם"), new FakeLlm(), new FakeTts(_ => Chunks(640, 640, 640)));
-        await using var server = new LinkServer(NullLoggerFactory.Instance, "http://127.0.0.1:0", dir, p);
+        await using var kit = new LinkKit(p);
+        var server = kit.Server;
+        var dir = kit.Dir;
         await server.StartAsync();
-        using var ws = new ClientWebSocket();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await ws.ConnectAsync(new Uri(server.BoundUrl!.Replace("http://", "ws://") + "/"), cts.Token);
-        await ws.SendAsync(Encoding.UTF8.GetBytes("""{"type":"hello","sampleRate":16000,"mode":"conversation","device":"test"}"""), WebSocketMessageType.Text, true, cts.Token);
+        using var ws = await kit.ConnectAsync(cts.Token);
+        await ws.SendAsync(Encoding.UTF8.GetBytes(LinkKit.WithToken("""{"type":"hello","sampleRate":16000,"mode":"conversation","device":"test"}""")), WebSocketMessageType.Text, true, cts.Token);
         // 6 frames = 0.6 s; the pipeline skips STT below 0.5 s.
         for (uint i = 0; i < 6; i++)
             await ws.SendAsync(Frame(i, new byte[3200]), WebSocketMessageType.Binary, true, cts.Token);
@@ -238,13 +238,11 @@ public class ConversationTests
         Assert.Equal("שלום עולם", doc.RootElement.GetProperty("transcript").GetString());
         Assert.Equal("re:שלום עולם", doc.RootElement.GetProperty("reply").GetString());
         Assert.True(doc.RootElement.GetProperty("done").GetBoolean());
-        Directory.Delete(dir, true);
     }
 
     [Fact]
     public async Task Server_CancelDuringTts_ClosesWithoutDone()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "shamash-conv-" + Guid.NewGuid().ToString("N"));
         async IAsyncEnumerable<ReadOnlyMemory<byte>> Slow([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
         {
             yield return new byte[640];
@@ -252,12 +250,12 @@ public class ConversationTests
             yield return new byte[640];
         }
         var p = Pipeline(Stt("x"), new FakeLlm(), new FakeTts(ct => Slow(ct)));
-        await using var server = new LinkServer(NullLoggerFactory.Instance, "http://127.0.0.1:0", dir, p);
+        await using var kit = new LinkKit(p);
+        var server = kit.Server;
         await server.StartAsync();
-        using var ws = new ClientWebSocket();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        await ws.ConnectAsync(new Uri(server.BoundUrl!.Replace("http://", "ws://") + "/"), cts.Token);
-        await ws.SendAsync(Encoding.UTF8.GetBytes("""{"type":"hello","sampleRate":16000,"mode":"conversation"}"""), WebSocketMessageType.Text, true, cts.Token);
+        using var ws = await kit.ConnectAsync(cts.Token);
+        await ws.SendAsync(Encoding.UTF8.GetBytes(LinkKit.WithToken("""{"type":"hello","sampleRate":16000,"mode":"conversation"}""")), WebSocketMessageType.Text, true, cts.Token);
         for (uint i = 0; i < 6; i++)
             await ws.SendAsync(Frame(i, new byte[3200]), WebSocketMessageType.Binary, true, cts.Token);
         await ws.SendAsync(Encoding.UTF8.GetBytes("""{"type":"end"}"""), WebSocketMessageType.Text, true, cts.Token);
@@ -273,7 +271,6 @@ public class ConversationTests
         Assert.DoesNotContain("done", events);
         Assert.DoesNotContain("error", events);
         await server.StopAsync();
-        if (Directory.Exists(dir)) Directory.Delete(dir, true);
     }
 
     // ---- ElevenLabs TTS chunking with a stub HTTP handler ----

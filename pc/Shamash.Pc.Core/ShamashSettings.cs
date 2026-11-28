@@ -39,6 +39,9 @@ public sealed record ShamashSettings(
     /// <summary>Minutes between home heartbeats, default 5. Env SHAMASH_HOME_HEARTBEAT_MINUTES, config key homeHeartbeatMinutes.</summary>
     public int HomeHeartbeatMinutes { get; init; } = 5;
 
+    /// <summary>Link token override (docs/link-protocol.md). Never logged. Env SHAMASH_LINK_TOKEN, config key linkToken; unset means one is generated into link.json.</summary>
+    public string? LinkToken { get; init; }
+
     /// <summary>Test aid: allow a conversation hello to carry "text" instead of audio. Default false.</summary>
     public bool AllowTextTurns { get; init; }
 
@@ -101,6 +104,7 @@ public sealed record ShamashSettings(
             HomeUrl = Pick("SHAMASH_HOME_URL", "homeUrl"),
             HomeEnrolToken = Pick("SHAMASH_HOME_ENROL_TOKEN", "homeEnrolToken"),
             HomeHeartbeatMinutes = int.TryParse(Pick("SHAMASH_HOME_HEARTBEAT_MINUTES", "homeHeartbeatMinutes"), out var hb) && hb > 0 ? hb : 5,
+            LinkToken = Pick("SHAMASH_LINK_TOKEN", "linkToken"),
             AllowTextTurns = PickBool(getEnv("SHAMASH_ALLOW_TEXT_TURNS"), file, "allowTextTurns"),
         };
         doc?.Dispose();

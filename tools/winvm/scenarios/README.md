@@ -4,7 +4,7 @@ Replays the owner's phone session of 2026-11-28 and the VM tests of 2026-11-27 a
 the real model, and asserts tool sequences and end state. Item 2 of the "Regression harness for Office tools" task.
 
 ```
-tools/winvm/scenarios/run.sh [--restore] [--install <Setup.exe>] [--expect-version <v>] [--only <name>] [--url ws://127.0.0.1:8777/] [--tts]
+tools/winvm/scenarios/run.sh [--restore] [--install <Setup.exe>] [--expect-version <v>] [--only <name>] [--url wss://127.0.0.1:8777/] [--pin <sha256>] [--tts]
 ```
 
 Turns are sent with `--no-tts` (hello `"noTts": true`, see `docs/link-protocol.md`): the PC skips ElevenLabs synthesis, so the suite spends no

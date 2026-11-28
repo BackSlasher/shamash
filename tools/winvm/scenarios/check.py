@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs one scenario file against the VM (called by run.sh); stdlib only.
 
-    check.py <scenario.json> [--url ws://127.0.0.1:8777/] [--tts]
+    check.py <scenario.json> [--url wss://127.0.0.1:8777/] [--insecure | --pin <sha256>] [--tts]
     check.py --clean-only          (just the clean-desktop step; run.sh calls it before --install)
 
 Prints PASS or FAIL <name>: <reason> and exits 0/1. Assertions are about tool names, result
@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 WINVM = HERE.parent
 SSH = str(WINVM / "ssh.sh")
 CLIENT = str(WINVM.parent / "pclink" / "client.sh")
+TLS: list[str] = []  # --insecure / --pin <sha256> for client.sh; the token comes from .env via client.sh
 PCLINK_DIR = r"$env:LocalAppData\Shamash\pclink"
 UTF8 = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
 
@@ -115,7 +116,7 @@ def check_turn(turn: dict, data: dict, wall_ms: int) -> list[str]:
 def run_turn(turn: dict, url: str, tts: bool = False) -> list[str]:
     before, _ = newest_turn()
     t0 = time.time()
-    cmd = [CLIENT, url, "--text", turn["say"]] + ([] if tts else ["--no-tts"])
+    cmd = [CLIENT, url, *TLS, "--text", turn["say"]] + ([] if tts else ["--no-tts"])
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     wall = int((time.time() - t0) * 1000)
     if r.returncode != 0:
@@ -136,7 +137,14 @@ def main() -> int:
     if args == ["--clean-only"]:
         clean_desktop()
         return 0
-    url = "ws://127.0.0.1:8777/"
+    url = "wss://127.0.0.1:8777/"
+    global TLS
+    for flag in ("--insecure", "--pin"):
+        if flag in args:
+            i = args.index(flag)
+            n = 1 if flag == "--insecure" else 2
+            TLS += args[i:i + n]
+            del args[i:i + n]
     if "--url" in args:
         i = args.index("--url"); url = args[i + 1]; del args[i:i + 2]
     tts = "--tts" in args
@@ -145,7 +153,7 @@ def main() -> int:
     sc = json.loads(Path(args[0]).read_text(encoding="utf-8"))
     name = sc.get("name", Path(args[0]).stem)
     failures: list[str] = []
-    r = subprocess.run([CLIENT, url, "--reset"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([CLIENT, url, *TLS, "--reset"], capture_output=True, text=True, timeout=60)
     if r.returncode != 0 or "reset_ok" not in r.stdout:
         print(f"FAIL {name}")
         print(f"  - history reset did not answer reset_ok (exit {r.returncode}): {(r.stdout + r.stderr).strip()[-300:]}")

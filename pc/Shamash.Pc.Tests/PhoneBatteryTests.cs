@@ -46,34 +46,19 @@ public class PhoneBatteryTests
         Assert.True(s.PhoneReported(new PhoneBattery(70, true, Now)));
     }
 
-    private sealed class ListLoggerFactory : ILoggerFactory
-    {
-        public readonly List<string> Lines = [];
-        public void AddProvider(ILoggerProvider p) { }
-        public void Dispose() { }
-        public ILogger CreateLogger(string name) => new L(Lines);
-        private sealed class L(List<string> lines) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(LogLevel l) => true;
-            public void Log<TState>(LogLevel l, EventId e, TState s, Exception? x, Func<TState, Exception?, string> f) { lock (lines) lines.Add(f(s, x)); }
-        }
-    }
-
     [Fact]
     public async Task Server_HelloBattery_UpdatesStatus_AndLogsOnlyOnChange_AndFeedsHeartbeat()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "shamash-bat-" + Guid.NewGuid().ToString("N"));
         var logs = new ListLoggerFactory();
         // 71 / not charging is the only value any test writes to the process-wide status, so parallel tests agree.
-        await using var server = new LinkServer(logs, "http://127.0.0.1:0", dir);
+        await using var kit = new LinkKit(logs: logs);
+        var server = kit.Server;
         await server.StartAsync();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         for (var i = 0; i < 2; i++)
         {
-            using var ws = new ClientWebSocket();
-            await ws.ConnectAsync(new Uri(server.BoundUrl!.Replace("http://", "ws://") + "/"), cts.Token);
-            await ws.SendAsync(Encoding.UTF8.GetBytes("""{"type":"hello","sampleRate":16000,"device":"test","battery":{"level":71,"charging":false}}"""), WebSocketMessageType.Text, true, cts.Token);
+            using var ws = await kit.ConnectAsync(cts.Token);
+            await ws.SendAsync(Encoding.UTF8.GetBytes(LinkKit.WithToken("""{"type":"hello","sampleRate":16000,"device":"test","battery":{"level":71,"charging":false}}""")), WebSocketMessageType.Text, true, cts.Token);
             await ws.SendAsync(Encoding.UTF8.GetBytes("""{"type":"end"}"""), WebSocketMessageType.Text, true, cts.Token);
             var buf = new byte[1024];
             while (ws.State == WebSocketState.Open)
@@ -97,6 +82,5 @@ public class PhoneBatteryTests
         Assert.Equal(71, phone.GetProperty("batteryLevel").GetInt32());
         Assert.False(phone.GetProperty("charging").GetBoolean());
         Assert.True(phone.TryGetProperty("lastSeenAt", out _));
-        if (Directory.Exists(dir)) Directory.Delete(dir, true);
     }
 }

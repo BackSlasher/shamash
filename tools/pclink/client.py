@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Plays the phone's role for one conversation turn (docs/link-protocol.md).
 
-    client.py ws://host:8777/ input.wav [reply.wav] [--probe] [--fast]
-    client.py ws://host:8777/ [reply.wav] --text "<hebrew>" [--no-tts]   (text turn, test aid, no WAV;
+    client.py wss://host:8777/ input.wav [reply.wav] [--probe] [--fast]
+    client.py wss://host:8777/ [reply.wav] --text "<hebrew>" [--no-tts]   (text turn, test aid, no WAV;
                                                       --no-tts: PC skips speech synthesis, no reply WAV, exit 0)
-    client.py ws://host:8777/ --tool <name> '<json input>'      (run one tool directly, test aid)
+    client.py wss://host:8777/ --tool <name> '<json input>'      (run one tool directly, test aid)
 
-    client.py ws://host:8777/ --reset                             (clear the conversation history, test aid)
+    client.py wss://host:8777/ --reset                             (clear the conversation history, test aid)
+
+TLS and token (the PC link is wss:// with a self-signed certificate and a shared token, docs/link-protocol.md):
+  --insecure       do not verify the certificate at all
+  --pin <sha256>   accept only the server certificate with this SHA-256 (lowercase hex of the DER), no hostname check
+  --token <t>      the link token (default: environment SHAMASH_LINK_TOKEN); sent in the first message of every socket
 
 --reset prints "reset_ok" (exit 0) or "error: ..." (exit 2). Needs allowTextTurns on the PC.
 --tool prints the tool's result (or "error: <message>") to stdout verbatim. Exit 0 on result,
@@ -17,7 +22,11 @@ Streams the WAV (16 kHz mono 16-bit, resampled if needed) as 100 ms frames at re
 and writes the reply PCM to reply.wav. Exit code 0 on `done`, 1 on `error`, 2 on protocol trouble.
 """
 import asyncio
+import contextlib
+import hashlib
 import json
+import os
+import ssl
 import struct
 import sys
 import time
@@ -27,6 +36,30 @@ import websockets
 
 FRAME_MS = 100
 RATE = 16000
+
+TOKEN = os.environ.get("SHAMASH_LINK_TOKEN", "")
+INSECURE = False
+PIN: str | None = None
+
+
+@contextlib.asynccontextmanager
+async def connect(url: str):
+    """websockets.connect with the --insecure / --pin policy applied for wss:// URLs."""
+    kwargs = {"max_size": 1 << 20}
+    if url.startswith("wss://"):
+        ctx = ssl.create_default_context()
+        if INSECURE or PIN:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        kwargs["ssl"] = ctx
+    async with websockets.connect(url, **kwargs) as ws:
+        if PIN and url.startswith("wss://"):
+            der = ws.transport.get_extra_info("ssl_object").getpeercert(binary_form=True)
+            got = hashlib.sha256(der).hexdigest()
+            if got != PIN.lower():
+                await ws.close()
+                raise SystemExit(f"error: certificate pin mismatch (server presented sha256 {got})")
+        yield ws
 
 
 def load_pcm(path: str) -> bytes:
@@ -61,8 +94,8 @@ async def run(url: str, wav_in: str | None, wav_out: str | None, probe: bool, fa
 
     reply = bytearray()
     rc = 2
-    async with websockets.connect(url, max_size=1 << 20) as ws:
-        hello = {"type": "hello", "sampleRate": RATE, "device": "pclink-client.py"}
+    async with connect(url) as ws:
+        hello = {"type": "hello", "token": TOKEN, "sampleRate": RATE, "device": "pclink-client.py"}
         hello["mode"] = "probe" if probe else "conversation"
         if text is not None:
             hello["text"] = text  # needs allowTextTurns on the PC
@@ -115,8 +148,8 @@ async def run(url: str, wav_in: str | None, wav_out: str | None, probe: bool, fa
 
 
 async def run_reset(url: str) -> int:
-    async with websockets.connect(url, max_size=1 << 20) as ws:
-        await ws.send(json.dumps({"type": "reset"}))
+    async with connect(url) as ws:
+        await ws.send(json.dumps({"type": "reset", "token": TOKEN}))
         try:
             m = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
         except (asyncio.TimeoutError, websockets.ConnectionClosed):
@@ -125,7 +158,7 @@ async def run_reset(url: str) -> int:
     if m.get("type") == "reset_ok":
         print("reset_ok")
         return 0
-    print(f"error: {m.get('error', m)}")
+    print(f"error: {m.get('error') or m.get('message') or m}")
     return 2
 
 
@@ -135,8 +168,8 @@ async def run_tool(url: str, name: str, raw_input: str) -> int:
     except json.JSONDecodeError as e:
         print(f"error: input is not JSON: {e}")
         return 2
-    async with websockets.connect(url, max_size=1 << 20) as ws:
-        await ws.send(json.dumps({"type": "tool", "name": name, "input": tool_input}))
+    async with connect(url) as ws:
+        await ws.send(json.dumps({"type": "tool", "token": TOKEN, "name": name, "input": tool_input}))
         try:
             m = json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
         except (asyncio.TimeoutError, websockets.ConnectionClosed):
@@ -147,13 +180,26 @@ async def run_tool(url: str, name: str, raw_input: str) -> int:
         if not m["result"].endswith("\n"):
             sys.stdout.write("\n")
         return 0
-    err = m.get("error", "unknown error")
+    err = m.get("error") or (f"{m.get('stage')}: {m.get('message')}" if m.get("type") == "error" else "unknown error")
     print(f"error: {err}")
     return 3 if err.startswith("unknown tool") else 2
 
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
+    if "--insecure" in argv:
+        INSECURE = True
+        argv.remove("--insecure")
+    for flag in ("--pin", "--token"):
+        if flag in argv:
+            i = argv.index(flag)
+            if i + 1 >= len(argv):
+                raise SystemExit(__doc__)
+            if flag == "--pin":
+                PIN = argv[i + 1]
+            else:
+                TOKEN = argv[i + 1]
+            del argv[i:i + 2]
     if "--reset" in argv:
         sys.exit(asyncio.run(run_reset(argv[0])))
     if "--tool" in argv:
