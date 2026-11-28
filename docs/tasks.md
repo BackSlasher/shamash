@@ -352,7 +352,7 @@ Seed data for the VM: none; test by unplugging the phone.
 Done when: unplugging the phone for N minutes produces the banner and one spoken warning, and the PC log shows "phone not charging, 71%".
 Owner notes (2026-11-28): the Pixel 7 Pro's USB-C port grips weakly and cables slide out; first mitigation is hardware (Qi wireless stand or a cradle that clamps the cable), this task is the software backstop.
 
-### Pair the phone with the PC, find it through the home server   status: in progress (2026-11-28)
+### Pair the phone with the PC, find it through the home server   status: built; PC and server tested-vm (phone side untested until the owner pairs)
 Ask (Hebrew, as he would say it): none; the owner does this once at setup.
 Also phrased as: (owner) "the phone must find the PC at his house even when its IP changes."
 What should happen: the PC listens over `wss://` with a self-signed certificate it generates on first run and a link token; it reports its LAN addresses, port, certificate fingerprint and token in every home heartbeat (docs/home-protocol.md "Pairing"). The owner opens "Pair phone…" in the PC tray menu, which asks the home server for a one-time code and shows a QR code; on the phone the three-finger hold opens the maintenance menu, "Pair with PC" scans the QR, the phone registers with the home server with its own key and from then on reads the PC's current link record from the server (at start, every 10 min, after a failed connection), caching the last one. The release APK carries no PC address and no secret. Owner decisions (2026-11-28): relay through the home server rather than trusting a scanned IP; one PC in his house, but pairing is per PC (the QR names it) so more would work.
@@ -362,8 +362,9 @@ Spoken result: none. When unpaired the phone shows "הטלפון לא מחובר
 Confirmation needed: none (the owner is present).
 Seed data for the VM: none; the VM's config.json carries a fixed `linkToken` from `.env` so `tools/pclink/client.sh` can connect with `--insecure`.
 Done when: the scenario suite passes over wss with the token; a wrong token is refused; the VM's heartbeat shows the link record on the Athena UI; the phone, paired by QR, completes a turn against the VM and keeps working after the VM's address changes.
+Status 2026-11-28 evening: PC 0.1.26 on the VM listens on HTTPS with its generated certificate, refuses a wrong token (`link: bad token from <peer>; closing`), the suite runs over wss; Athena runs the server with the pairings/phones schema and holds the VM's link record (address, port, fingerprint); the pairing endpoints were exercised against a local server (code issue, single use, wrong code 403, phone bound to the PC, cross-kind ids 403). Left: the owner pairs the real phone (release build) and completes a turn.
 
-### Phone maintenance menu                                status: in progress (2026-11-28)
+### Phone maintenance menu                                status: built (owner to try on the phone)
 Ask (Hebrew, as he would say it): none; owner-facing.
 Also phrased as: (owner) "a proper menu on the three-finger hold with maintenance options, and an easy way to change Wi-Fi, e.g. the settings drawer."
 What should happen: the existing three-finger 5 s hold opens a full-screen menu instead of only leaving lock task: Wi-Fi & internet (the Android internet panel, fallback Wi-Fi settings), Pair with PC, Refresh PC address, Status (version, paired PC, addresses, pin prefix, record age, last home contact, battery, device-owner and lock-task flags), Test speaker, Check for updates (Obtainium), Android settings, Unpair, Leave kiosk (when lock task is active), Restart app, Close. Destructive items confirm first.
