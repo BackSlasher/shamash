@@ -1,6 +1,23 @@
-# Phone-to-PC link protocol (v1, plain `ws://`, LAN only)
+# Phone-to-PC link protocol (v2: `wss://` with a pinned certificate and a shared token, LAN only)
 
-One WebSocket connection per conversation turn, opened by the phone to `ws://<pc>:8777/`.
+One WebSocket connection per conversation turn, opened by the phone to `wss://<pc>:8777/`.
+
+## Transport and authentication (v2)
+
+- The PC listens with TLS only. On first run it generates a self-signed certificate (ECDSA P-256, CN `shamash-pc`,
+  valid 20 years) and stores it as `%LocalAppData%\Shamash\link-cert.pfx` (user-only ACL). Its SHA-256 fingerprint
+  (lowercase hex over the DER certificate) is what clients pin; there is no hostname check and no CA. The fingerprint
+  reaches the phone through the home server (docs/home-protocol.md, "Pairing"). A client that cannot verify the pin
+  must not connect.
+- A **link token** (32 random bytes, base64url) is generated once into `%LocalAppData%\Shamash\link.json`
+  (`{ "token": "...", "certSha256": "..." }`) unless the setting `linkToken` (config.json key, or `SHAMASH_LINK_TOKEN`)
+  provides one; the test VM sets it from `.env` so the test client knows it. The token is reported to the home server
+  in the heartbeat `link` object and shown to nobody else. Every first message on a socket (`hello`, `tool`, `reset`)
+  must carry `"token": "<link token>"`; otherwise the PC answers `{"type":"error","stage":"auth","message":"bad token"}`
+  and closes without reading anything else. Plain `ws://` is not accepted; the port stays 8777 (`SHAMASH_LINK_PORT`).
+- Test client: `tools/pclink/client.sh wss://127.0.0.1:8777/ --insecure --token <t> ...` (or `--pin <sha256>`; the
+  token may also come from `SHAMASH_LINK_TOKEN` in the environment, which `client.sh` reads from `.env` without
+  printing it). The scenario suite (`tools/winvm/scenarios/run.sh`) uses `wss://` with `--insecure` and the `.env` token.
 Text frames are JSON objects with a `type` field. Binary frames carry audio. Unknown text
 types are ignored by both sides. The PC is the only side that talks to ElevenLabs and Claude.
 
@@ -8,7 +25,7 @@ types are ignored by both sides. The PC is the only side that talks to ElevenLab
 
 | type | fields | when |
 |---|---|---|
-| `hello` | `sampleRate` (16000), `device` (model string), `mode`: `"conversation"` or absent/`"probe"`, `seconds` (probe only), `battery` (optional, conversation hello, see below) | first message after connect |
+| `hello` | `token` (the link token, required), `sampleRate` (16000), `device` (model string), `mode`: `"conversation"` or absent/`"probe"`, `seconds` (probe only), `battery` (optional, conversation hello, see below) | first message after connect |
 | binary | 4-byte big-endian uint32 `seq`, 8-byte big-endian int64 phone send time (ms since epoch), then raw 16-bit mono little-endian PCM at `sampleRate` (3200 bytes = 100 ms) | while the phone is listening |
 | `end` | – | the user stopped talking (tap again or max duration); no more audio follows |
 | `cancel` | – | the user tapped while the PC was thinking or speaking; the PC stops the pipeline and sends nothing more, then closes |
@@ -71,7 +88,7 @@ The PC keeps one running conversation in memory for the life of the process (own
 very long conversation rather than sessions). Each turn appends the user transcript and the
 assistant reply.
 
-## Not in v1
+## Not in v2
 
-Pairing, TLS (`wss://`), authentication, partial transcripts, barge-in while speaking, device-owner
-APK push. The link is LAN-only and the debug phone build allows cleartext.
+Partial transcripts, barge-in while speaking, device-owner APK push. The link is LAN-only. v1 (plain `ws://`, no
+token) is gone: a phone that has not been paired shows "not paired" and sends nothing.

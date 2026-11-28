@@ -99,6 +99,72 @@ Request: `{ "lines": [ { "time": "2026-11-27T13:07:30Z", "level": "Warning", "me
 call. Response `200`: `{ "accepted": N }`. `400` on a malformed body or more than 500 lines. The PC sends Warning and
 above, plus Information lines starting `turn:`, `tool:`, `llm usage:` or `missing feature:`.
 
+## Pairing the phone with the PC (relay)
+
+The phone never carries a compiled-in PC address. The PC reports where it listens in every heartbeat, the owner pairs
+the phone with that PC once by scanning a QR code, and the phone then reads the PC's current link record from the
+server. One household may hold several PCs; a phone is paired with exactly one.
+
+### What the PC reports: `link` in the heartbeat
+
+The heartbeat body gains one object (omitted while the link server is not running):
+
+```json
+"link": { "addresses": ["192.168.1.50", "10.8.0.3"], "port": 8777,
+          "certSha256": "<lowercase hex SHA-256 of the DER certificate>", "token": "<link token>" }
+```
+
+- `addresses`: the PC's IPv4 unicast addresses on interfaces that are up, loopback and 169.254/16 excluded, the
+  address that routes to the default gateway first. The phone tries them in order.
+- `certSha256`: the self-signed TLS certificate the link server presents (see link-protocol.md). The phone pins it;
+  there is no hostname check.
+- `token`: the shared secret the phone must send in its `hello`. The server stores the whole `link` object as the
+  client's current record and shows addresses, port and the fingerprint in the UI (the token is masked).
+
+### `POST /api/pairing` (signed by the PC)
+
+Request: `{}`. Response `200`: `{ "code": "<8 upper-case letters/digits, no 0/O/1/I>", "expiresAt": "<ISO 8601 UTC>" }`.
+A code is valid for 10 minutes and for one registration. Asking again replaces the PC's outstanding code. The PC
+shows the QR code and the code as text (manual entry fallback) in its status window.
+
+QR payload: `shamash://pair?home=<home API base URL, URL-encoded>&pc=<clientId>&code=<code>`.
+
+### `POST /api/phones/register`
+
+Request: `{ "code": "...", "publicKeyPem": "-----BEGIN PUBLIC KEY-----…", "name": "<phone model>", "version": "<app version>" }`
+Response `200`: `{ "phoneId": "p_…", "pcClientId": "c_…", "pcName": "..." }`. `403` `{"error": "bad code"}` on an
+unknown, expired or used code. A phone whose public key is already registered keeps its `phoneId` and is re-bound to
+the code's PC (re-pairing after a PC reinstall or a second PC). The phone stores `phoneId`, `pcClientId` and the home
+URL next to its key. Phone ids start with `p_`, PC ids with `c_`; the signing scheme and headers are the same as for
+PCs, and the server resolves `X-Shamash-Client` in the phones table when the id starts with `p_`.
+
+### `GET /api/phones/me/pc` (signed by the phone)
+
+Response `200`:
+```json
+{ "serverTime": "...", "pcClientId": "c_…", "pcName": "...", "pcLastSeenAt": "..." | null,
+  "link": { "addresses": [...], "port": 8777, "certSha256": "...", "token": "..." } | null }
+```
+`link` is null until the PC has sent a heartbeat with one. `401` as for any signed call (`"unknown client"` /
+`"revoked"` also apply to phones: the phone then shows "not paired" and the owner scans again). A revoked PC gives
+`410` `{"error": "pc revoked"}`.
+
+The phone asks at app start, every 10 minutes, and right after a failed connection to the PC. It keeps the last
+answer on disk and uses it whenever the server cannot be reached. A turn never waits on this call: if the cached
+record fails the turn fails (grey error) and the refresh runs in the background for the next press.
+
+### `POST /api/phones/heartbeat` (signed by the phone)
+
+Request: `{ "version": "0.1.26", "uptimeSeconds": 123, "battery": { "level": 71, "charging": true } | null,
+"lastError": { "at": "...", "stage": "link|home|audio", "message": "..." } | null }`
+Response `200`: `{ "serverTime": "..." }`. Every 5 minutes and at start. This is how the owner sees the phone's
+battery while nobody presses the button (the per-turn report in the link `hello` stays).
+
+### UI
+
+The PC's page lists its paired phones (name, version, last seen, battery, revoke) and the outstanding pairing code
+if any. The front page shows each phone's battery and charging state next to its PC.
+
 ## Server side
 
 - Two listeners in one container: the **API** (`/api/*`, public site, Let's Encrypt) and the **UI** (`/`, behind the
