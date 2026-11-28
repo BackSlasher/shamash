@@ -6,9 +6,9 @@ steering (hold, desired version, one-shot commands `check_update` and `restart`)
 
 Python 3.12, FastAPI, SQLite (stdlib), Jinja2. One process runs two uvicorn servers (see `app/main.py`):
 
-- API on `HOME_API_PORT` (8000): `/api/register`, `/api/heartbeat`, `/api/turns`, `/api/logs`, `/api/health`. Public; authenticated by ECDSA signature.
+- API on `HOME_API_PORT` (8000): `/api/register`, `/api/heartbeat`, `/api/turns`, `/api/logs`, `/api/health`; pairing: `/api/pairing` (PC), `/api/phones/register`, `/api/phones/me/pc`, `/api/phones/heartbeat` (phone, ids `p_…`). Public; authenticated by ECDSA signature.
 - UI on `HOME_UI_PORT` (8001): `/`, `/clients/<id>` (last 50 turns, steering controls), `/clients/<id>/turns/<turnId>`,
-  `/clients/<id>/logs?level=`, `/missing-features`, `POST /clients/<id>/{revoke,control,command}`, `POST /settings`. **No auth of its own**: it must sit
+  `/clients/<id>/logs?level=`, `/missing-features`, `POST /clients/<id>/{revoke,control,command}`, `POST /phones/<id>/revoke`, `POST /settings`. **No auth of its own**: it must sit
   behind the reverse proxy's client-certificate check.
 
 ## Environment

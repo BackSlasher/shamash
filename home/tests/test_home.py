@@ -228,3 +228,143 @@ def test_missing_features_page(env):
     html = ui.get("/missing-features").text
     assert "תזכורות לתרופות" in html and "not json {" in html and "saba-pc" in html
     assert html.count('class="turn"') == 2
+
+
+# ---- phone pairing and PC address relay ----
+
+LINK = {"addresses": ["192.168.1.50", "10.8.0.3"], "port": 8777, "certSha256": "ab" * 32, "token": "secrettoken123"}
+
+
+def pair(api, pc_key, cid, name="Pixel 7 Pro"):
+    code = signed(api, cid, pc_key, b"{}", path="/api/pairing").json()["code"]
+    k, pem = new_key()
+    r = api.post("/api/phones/register", json={"code": code, "publicKeyPem": pem, "name": name, "version": "0.1.26"})
+    return k, pem, code, r
+
+
+def get_signed(api, cid, key, path, ts=None):
+    ts = str(int(time.time()) if ts is None else ts)
+    sig = base64.b64encode(key.sign(signed_message(ts, b""), ec.ECDSA(hashes.SHA256()))).decode()
+    return api.get(path, headers={"X-Shamash-Client": cid, "X-Shamash-Timestamp": ts, "X-Shamash-Signature": sig})
+
+
+def test_pairing_code_issue_replace(env):
+    db, api, _ = env
+    k, cid = enrolled(api)
+    a = signed(api, cid, k, b"{}", path="/api/pairing")
+    assert a.status_code == 200
+    code, exp = a.json()["code"], a.json()["expiresAt"]
+    assert len(code) == 8 and set(code) <= set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") and exp.endswith("Z")
+    b = signed(api, cid, k, b"{}", path="/api/pairing").json()["code"]
+    pk, pem = new_key()
+    body = {"publicKeyPem": pem, "name": "x", "version": "1"}
+    assert api.post("/api/phones/register", json={**body, "code": code}).status_code == (403 if code != b else 200)
+    assert api.post("/api/phones/register", json={**body, "code": b}).status_code == 200
+
+
+def test_register_bad_expired_used(env):
+    db, api, _ = env
+    k, cid = enrolled(api, "saba-pc")
+    pk, pem, code, r = pair(api, k, cid)
+    assert r.status_code == 200 and r.json()["phoneId"].startswith("p_")
+    assert r.json()["pcClientId"] == cid and r.json()["pcName"] == "saba-pc"
+    _, pem2 = new_key()
+    again = api.post("/api/phones/register", json={"code": code, "publicKeyPem": pem2, "name": "x", "version": "1"})
+    assert (again.status_code, again.json()) == (403, {"error": "bad code"})
+    assert api.post("/api/phones/register", json={"code": "NOPE2222", "publicKeyPem": pem2, "name": "x"}).status_code == 403
+    c2 = signed(api, cid, k, b"{}", path="/api/pairing").json()["code"]
+    db.conn.execute("UPDATE pairings SET expires_at='2020-01-01T00:00:00Z' WHERE code=?", (c2,))
+    assert api.post("/api/phones/register", json={"code": c2, "publicKeyPem": pem2, "name": "x"}).status_code == 403
+
+
+def test_reregister_same_key_rebinds(env):
+    db, api, _ = env
+    k1, c1 = enrolled(api, "pc1")
+    k2, c2 = enrolled(api, "pc2")
+    pk, pem, _, r = pair(api, k1, c1)
+    pid = r.json()["phoneId"]
+    db.revoke_phone(pid)
+    code = signed(api, c2, k2, b"{}", path="/api/pairing").json()["code"]
+    r2 = api.post("/api/phones/register", json={"code": code, "publicKeyPem": pem, "name": "p", "version": "2"})
+    assert r2.json() == {"phoneId": pid, "pcClientId": c2, "pcName": "pc2"}
+    assert db.get_phone(pid)["revoked_at"] is None
+    assert get_signed(api, pid, pk, "/api/phones/me/pc").json()["pcClientId"] == c2
+
+
+def test_phone_gets_link(env):
+    db, api, _ = env
+    k, cid = enrolled(api, "saba-pc")
+    pk, _, _, r = pair(api, k, cid)
+    pid = r.json()["phoneId"]
+    got = get_signed(api, pid, pk, "/api/phones/me/pc")
+    assert got.status_code == 200 and got.json()["link"] is None and got.json()["pcName"] == "saba-pc"
+    assert got.json()["pcLastSeenAt"] is None
+    assert db.get_phone(pid)["last_seen_at"] is not None
+    assert post(api, cid, k, "/api/heartbeat", {"version": "1", "link": LINK}).status_code == 200
+    assert post(api, cid, k, "/api/heartbeat", {"version": "1"}).status_code == 200  # no link: kept
+    got = get_signed(api, pid, pk, "/api/phones/me/pc").json()
+    assert got["link"] == LINK and got["pcLastSeenAt"] is not None
+    bad = get_signed(api, pid, pk, "/api/phones/me/pc", ts=int(time.time()) - 400)
+    assert bad.status_code == 401 and bad.json()["error"] == "stale timestamp" and "serverUnix" in bad.json()
+
+
+def test_malformed_link_rejected(env):
+    db, api, _ = env
+    k, cid = enrolled(api)
+    for bad in ({**LINK, "addresses": ["1.1.1.1"] * 17}, {**LINK, "port": "80"}, {**LINK, "certSha256": "ab"},
+                {**LINK, "token": "x" * 201}, {**LINK, "addresses": [1]}, "str", {}):
+        assert post(api, cid, k, "/api/heartbeat", {"version": "9", "link": bad}).status_code == 400
+    assert db.recent_heartbeats(cid) == [] and db.get_client(cid)["link_json"] is None
+
+
+def test_kind_cross_use_403(env):
+    db, api, _ = env
+    k, cid = enrolled(api)
+    pk, _, _, r = pair(api, k, cid)
+    pid = r.json()["phoneId"]
+    for path in ("/api/heartbeat", "/api/turns", "/api/logs", "/api/pairing"):
+        assert post(api, pid, pk, path, {"turns": [], "lines": []}).status_code == 403
+    assert get_signed(api, cid, k, "/api/phones/me/pc").status_code == 403
+    assert post(api, cid, k, "/api/phones/heartbeat", {}).status_code == 403
+
+
+def test_phone_heartbeat_and_ui(env):
+    db, api, ui = env
+    k, cid = enrolled(api, "saba-pc")
+    pk, _, code, r = pair(api, k, cid)
+    pid = r.json()["phoneId"]
+    hb = {"version": "0.1.27", "uptimeSeconds": 123, "battery": {"level": 71, "charging": True},
+          "lastError": {"at": "2026-11-28T10:00:00Z", "stage": "link", "message": "pc unreachable"}}
+    r = post(api, pid, pk, "/api/phones/heartbeat", hb)
+    assert r.status_code == 200 and r.json()["serverTime"].endswith("Z")
+    ph = db.get_phone(pid)
+    assert (ph["version"], ph["battery_level"], ph["charging"], ph["uptime_seconds"]) == ("0.1.27", 71, 1, 123)
+    assert post(api, pid, pk, "/api/phones/heartbeat", {"battery": {"level": "x"}}).status_code == 400
+    post(api, cid, k, "/api/heartbeat", {"version": "1", "link": LINK})
+    signed(api, cid, k, b"{}", path="/api/pairing")
+    page = ui.get(f"/clients/{cid}").text
+    assert "Pixel 7 Pro" in page and "71%, charging" in page and "pc unreachable" in page
+    assert "192.168.1.50, 10.8.0.3" in page and "secr…" in page and "secrettoken123" not in page and "ab" * 32 in page
+    assert "Pairing code" in page
+    assert "71%, charging" in ui.get("/").text
+    assert ui.post(f"/phones/{pid}/revoke", follow_redirects=False).status_code == 303
+    r = get_signed(api, pid, pk, "/api/phones/me/pc")
+    assert (r.status_code, r.json()) == (401, {"error": "revoked"})
+    assert ui.post("/phones/p_nope/revoke", follow_redirects=False).status_code == 404
+
+
+def test_revoked_pc_gives_410_and_cleanup_ok(env):
+    db, api, _ = env
+    k, cid = enrolled(api)
+    pk, _, _, r = pair(api, k, cid)
+    db.revoke(cid)
+    r = get_signed(api, r.json()["phoneId"], pk, "/api/phones/me/pc")
+    assert (r.status_code, r.json()) == (410, {"error": "pc revoked"})
+    db.cleanup(365)
+
+
+def test_migration_idempotent(tmp_path):
+    p = str(tmp_path / "m.db")
+    Database(p)
+    db = Database(p)
+    assert db.conn.execute("SELECT count(*) FROM phones").fetchone()[0] == 0

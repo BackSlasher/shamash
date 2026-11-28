@@ -5,6 +5,7 @@ Run: `python -m app.main`  (HOME_MODE=all|api|ui selects listeners; default all)
 import asyncio
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
@@ -30,6 +31,18 @@ def normalize_time(value) -> str:
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def valid_link(link) -> bool:
+    if link is None:
+        return True  # explicit null: nothing to store
+    if not isinstance(link, dict):
+        return False
+    addrs, port, sha, token = (link.get(k) for k in ("addresses", "port", "certSha256", "token"))
+    return (isinstance(addrs, list) and len(addrs) <= 16 and all(isinstance(a, str) and 0 < len(a) <= 100 for a in addrs)
+            and isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536
+            and isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{64}", sha) is not None
+            and isinstance(token, str) and len(token) <= 200)
+
+
 def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
@@ -39,7 +52,9 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
 
     app = FastAPI(title="Shamash home API", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
-    def unauthorized(reason: str):
+    def unauthorized(reason):
+        if reason == 403:
+            return JSONResponse({"error": "wrong kind of client"}, status_code=403)
         content = {"error": reason}
         if reason == "stale timestamp":
             now = time.time()
@@ -47,13 +62,15 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
             content["serverUnix"] = int(now)
         return JSONResponse(content, status_code=401)
 
-    async def authenticate(request: Request):
-        """Returns (client_row, body, None) or (None, None, reason)."""
+    async def authenticate(request: Request, kind: str = "pc"):
+        """Returns (row, body, None) or (None, None, reason). `reason` is a 401 text or an int (403: wrong kind of id)."""
         body = await request.body()
-        client = db.get_client(request.headers.get("X-Shamash-Client", ""))
+        cid = request.headers.get("X-Shamash-Client", "")
+        is_phone = cid.startswith("p_")
+        client = db.get_phone(cid) if is_phone else db.get_client(cid)
         if client is None:
             return None, None, "unknown client"
-        if client["revoked"]:
+        if client["revoked_at"] if is_phone else client["revoked"]:
             return None, None, "revoked"
         result = auth.check(client["public_key_pem"], request.headers.get("X-Shamash-Timestamp", ""), body,
                             request.headers.get("X-Shamash-Signature", ""))
@@ -61,6 +78,10 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
             return None, None, "stale timestamp"
         if result != "ok":
             return None, None, "bad signature"
+        if is_phone != (kind == "phone"):
+            return None, None, 403
+        if is_phone:
+            db.touch_phone(cid)
         return client, body, None
 
     @app.get("/api/health")
@@ -94,6 +115,8 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
             if not isinstance(payload, dict):
                 raise ValueError
         except ValueError:
+            return JSONResponse({"error": "bad request"}, status_code=400)
+        if "link" in payload and not valid_link(payload["link"]):
             return JSONResponse({"error": "bad request"}, status_code=400)
         db.add_heartbeat(client["id"], payload)
         desired, hold = db.steering()
@@ -138,6 +161,64 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
         except (ValueError, KeyError, TypeError):
             return JSONResponse({"error": "bad request"}, status_code=400)
         return {"accepted": db.add_logs(client["id"], parsed)}
+
+    @app.post("/api/pairing")
+    async def pairing(request: Request):
+        client, body, reason = await authenticate(request)
+        if client is None:
+            return unauthorized(reason)
+        code, expires = db.create_pairing(client["id"])
+        return {"code": code, "expiresAt": expires}
+
+    @app.post("/api/phones/register")
+    async def phone_register(request: Request):
+        try:
+            data = json.loads(await request.body())
+            code, pem = data["code"], data["publicKeyPem"]
+            if not isinstance(code, str) or not isinstance(pem, str):
+                raise ValueError
+            pem = auth.normalize_public_key(pem)
+        except (ValueError, KeyError, TypeError) as e:
+            return JSONResponse({"error": str(e) if str(e) == "bad public key" else "bad request"}, status_code=400)
+        version = data.get("version")
+        phone = db.register_phone(code.strip().upper(), pem, str(data.get("name") or "phone")[:100],
+                                  str(version)[:50] if version else None)
+        if phone is None:
+            return JSONResponse({"error": "bad code"}, status_code=403)
+        pc = db.get_client(phone["pc_client_id"])
+        return {"phoneId": phone["id"], "pcClientId": pc["id"], "pcName": pc["name"]}
+
+    @app.get("/api/phones/me/pc")
+    async def phone_pc(request: Request):
+        phone, _, reason = await authenticate(request, "phone")
+        if phone is None:
+            return unauthorized(reason)
+        pc = db.get_client(phone["pc_client_id"])
+        if pc is None or pc["revoked"]:
+            return JSONResponse({"error": "pc revoked"}, status_code=410)
+        return {"serverTime": now_iso(), "pcClientId": pc["id"], "pcName": pc["name"],
+                "pcLastSeenAt": pc["last_seen_at"], "link": json.loads(pc["link_json"]) if pc["link_json"] else None}
+
+    @app.post("/api/phones/heartbeat")
+    async def phone_heartbeat(request: Request):
+        phone, body, reason = await authenticate(request, "phone")
+        if phone is None:
+            return unauthorized(reason)
+        try:
+            d = json.loads(body or b"{}")
+            if not isinstance(d, dict):
+                raise ValueError
+            version, uptime, battery, err = d.get("version"), d.get("uptimeSeconds"), d.get("battery"), d.get("lastError")
+            if battery is not None and not (isinstance(battery, dict) and isinstance(battery.get("level"), int)):
+                raise ValueError
+            if err is not None and not isinstance(err, dict):
+                raise ValueError
+            if uptime is not None and not isinstance(uptime, int):
+                raise ValueError
+        except ValueError:
+            return JSONResponse({"error": "bad request"}, status_code=400)
+        db.phone_heartbeat(phone["id"], str(version)[:50] if version else None, uptime, battery, err)
+        return {"serverTime": now_iso()}
 
     return app
 

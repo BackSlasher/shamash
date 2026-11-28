@@ -81,6 +81,22 @@ def missing_feature_request(call: dict) -> str:
     return data if isinstance(data, str) else str(raw or "")
 
 
+def phone_view(p) -> dict:
+    err = json.loads(p["last_error_json"]) if p["last_error_json"] else None
+    return {"row": p, "seen": relative(p["last_seen_at"]), "error": err,
+            "battery": None if p["battery_level"] is None else f"{p['battery_level']}%{', charging' if p['charging'] else ''}"}
+
+
+def link_view(c):
+    """The PC's last reported link record with the token masked."""
+    if not c["link_json"]:
+        return None
+    link = json.loads(c["link_json"])
+    token = str(link.get("token") or "")
+    return {"addresses": ", ".join(map(str, link.get("addresses") or [])), "port": link.get("port"),
+            "cert": link.get("certSha256"), "token": token[:4] + "…" if token else "-"}
+
+
 def create_ui_app(db) -> FastAPI:
     app = FastAPI(title="Shamash home UI", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -95,6 +111,7 @@ def create_ui_app(db) -> FastAPI:
                 "row": c, "last": last, "usage": usage, "cost": cost(usage), "heartbeats": hbs,
                 "seen": relative(c["last_seen_at"]), "uptime": duration(last.get("uptimeSeconds")),
                 "last_turn": relative(last.get("lastTurnAt")),
+                "phones": [phone_view(p) for p in db.phones_of(c["id"])],
             })
         desired, hold = db.steering()
         return TEMPLATES.TemplateResponse(request, "index.html", {
@@ -113,7 +130,8 @@ def create_ui_app(db) -> FastAPI:
         c = client_or_404(cid)
         return TEMPLATES.TemplateResponse(request, "client.html", {
             "c": c, "control": db.control(cid), "turns": db.recent_turns(cid, 50), "tool_line": tool_line,
-            "commands": COMMANDS,
+            "commands": COMMANDS, "phones": [phone_view(p) for p in db.phones_of(cid)],
+            "pairing": db.outstanding_pairing(cid), "link": link_view(c),
         })
 
     @app.get("/clients/{cid}/turns/{turn_id}")
@@ -162,6 +180,14 @@ def create_ui_app(db) -> FastAPI:
     def revoke(cid: str):
         db.revoke(cid)
         return RedirectResponse("/", status_code=303)
+
+    @app.post("/phones/{pid}/revoke")
+    def revoke_phone(pid: str):
+        p = db.get_phone(pid)
+        if p is None:
+            raise HTTPException(404, "no such phone")
+        db.revoke_phone(pid)
+        return RedirectResponse(f"/clients/{p['pc_client_id']}", status_code=303)
 
     @app.post("/settings")
     def settings(desiredVersion: str = Form(""), hold: str = Form("")):

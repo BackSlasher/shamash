@@ -33,6 +33,23 @@ pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;bo
 {% if control.commands %}<p>Waiting for the next heartbeat: {% for k in control.commands %}{{ k.type }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
 <p><small>Per-client settings add to the global ones on the front page (hold applies if either is set).</small></p>
 </section>
+<section>
+<h2>Phones</h2>
+{% for ph in phones %}{% set r = ph.row %}
+<div class="{{ 'revoked' if r['revoked_at'] }}"><strong>{{ r['name'] }}</strong>{% if r['revoked_at'] %} (revoked){% endif %}
+ {{ r['id'] }}, version {{ r['version'] or '-' }}, seen {{ ph.seen }}, battery {{ ph.battery or '-' }}
+{% if ph.error %}<span class="err">{{ ph.error.get('at') }} [{{ ph.error.get('stage') }}] {{ ph.error.get('message') }}</span>{% endif %}
+{% if not r['revoked_at'] %}<form method="post" action="/phones/{{ r['id'] }}/revoke" style="display:inline" onsubmit="return confirm('Revoke this phone?')"><button type="submit">Revoke</button></form>{% endif %}
+</div>
+{% else %}<p>No phones paired.</p>{% endfor %}
+{% if pairing %}<p>Pairing code <strong>{{ pairing['code'] }}</strong>, valid until {{ pairing['expires_at'] }}</p>{% endif %}
+</section>
+<section>
+<h2>Link record</h2>
+{% if link %}<dl><dt>Addresses</dt><dd>{{ link.addresses }}</dd><dt>Port</dt><dd>{{ link.port }}</dd>
+<dt>Certificate SHA-256</dt><dd>{{ link.cert }}</dd><dt>Token</dt><dd>{{ link.token }}</dd></dl>
+{% else %}<p>The PC has not reported a link yet.</p>{% endif %}
+</section>
 <h2>Last {{ turns|length }} turns</h2>
 {% for t in turns %}{% set r = t.record %}
 <div class="turn">

@@ -49,9 +49,37 @@ MIGRATIONS = [
         pending_commands TEXT NOT NULL DEFAULT '[]'
     );
     """,
+    """
+    ALTER TABLE clients ADD COLUMN link_json TEXT;
+    CREATE TABLE pairings (
+        code TEXT PRIMARY KEY,
+        pc_client_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT
+    );
+    CREATE INDEX pairings_pc ON pairings (pc_client_id);
+    CREATE TABLE phones (
+        id TEXT PRIMARY KEY,
+        pc_client_id TEXT NOT NULL,
+        public_key_pem TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        version TEXT,
+        registered_at TEXT NOT NULL,
+        last_seen_at TEXT,
+        battery_level INTEGER,
+        charging INTEGER,
+        uptime_seconds INTEGER,
+        last_error_json TEXT,
+        revoked_at TEXT
+    );
+    CREATE INDEX phones_pc ON phones (pc_client_id);
+    """,
 ]
 
 COMMANDS = ("check_update", "restart")
+PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIRING_MINUTES = 10
 
 
 def now_iso() -> str:
@@ -105,6 +133,9 @@ class Database:
                               (cid, at, json.dumps(payload)))
             self.conn.execute("UPDATE clients SET last_seen_at=?, last_version=COALESCE(?, last_version) WHERE id=?",
                               (at, payload.get("version"), cid))
+            link = payload.get("link")
+            if link is not None:
+                self.conn.execute("UPDATE clients SET link_json=? WHERE id=?", (json.dumps(link), cid))
 
     def recent_heartbeats(self, cid: str, limit: int = 20) -> list[dict]:
         with self.lock:
@@ -119,7 +150,77 @@ class Database:
             n = self.conn.execute("DELETE FROM heartbeats WHERE at < ?", (cutoff,)).rowcount
             n += self.conn.execute("DELETE FROM turns WHERE time < ?", (cutoff,)).rowcount
             n += self.conn.execute("DELETE FROM logs WHERE time < ?", (cutoff,)).rowcount
+            self.conn.execute("DELETE FROM pairings WHERE expires_at < ?", (cutoff,))
             return n
+
+    # pairing and phones
+    def create_pairing(self, pc_id: str) -> tuple[str, str]:
+        """New code for the PC, replacing any outstanding unused one. Returns (code, expiresAt)."""
+        now = datetime.now(timezone.utc)
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        with self.lock, self.conn:
+            self.conn.execute("DELETE FROM pairings WHERE pc_client_id=? AND used_at IS NULL", (pc_id,))
+            while True:
+                code = "".join(secrets.choice(PAIRING_ALPHABET) for _ in range(8))
+                if not self.conn.execute("SELECT 1 FROM pairings WHERE code=?", (code,)).fetchone():
+                    break
+            expires = (now + timedelta(minutes=PAIRING_MINUTES)).strftime(fmt)
+            self.conn.execute("INSERT INTO pairings (code, pc_client_id, created_at, expires_at) VALUES (?,?,?,?)",
+                              (code, pc_id, now.strftime(fmt), expires))
+            return code, expires
+
+    def outstanding_pairing(self, pc_id: str):
+        with self.lock:
+            return self.conn.execute(
+                "SELECT code, expires_at FROM pairings WHERE pc_client_id=? AND used_at IS NULL AND expires_at > ?",
+                (pc_id, now_iso())).fetchone()
+
+    def register_phone(self, code: str, pem: str, name: str, version: str | None):
+        """Consumes the code. Returns the phone row, or None for an unknown, expired or used code."""
+        with self.lock, self.conn:
+            p = self.conn.execute(
+                "SELECT pc_client_id FROM pairings WHERE code=? AND used_at IS NULL AND expires_at > ?",
+                (code, now_iso())).fetchone()
+            if p is None:
+                return None
+            self.conn.execute("UPDATE pairings SET used_at=? WHERE code=?", (now_iso(), code))
+            row = self.conn.execute("SELECT id FROM phones WHERE public_key_pem=?", (pem,)).fetchone()
+            if row:
+                pid = row["id"]
+                self.conn.execute("UPDATE phones SET pc_client_id=?, name=?, version=?, revoked_at=NULL WHERE id=?",
+                                  (p["pc_client_id"], name, version, pid))
+            else:
+                pid = "p_" + secrets.token_hex(8)
+                self.conn.execute(
+                    "INSERT INTO phones (id, pc_client_id, public_key_pem, name, version, registered_at) "
+                    "VALUES (?,?,?,?,?,?)", (pid, p["pc_client_id"], pem, name, version, now_iso()))
+            return self.conn.execute("SELECT * FROM phones WHERE id=?", (pid,)).fetchone()
+
+    def get_phone(self, pid: str):
+        with self.lock:
+            return self.conn.execute("SELECT * FROM phones WHERE id=?", (pid,)).fetchone()
+
+    def phones_of(self, pc_id: str):
+        with self.lock:
+            return self.conn.execute("SELECT * FROM phones WHERE pc_client_id=? ORDER BY registered_at",
+                                     (pc_id,)).fetchall()
+
+    def touch_phone(self, pid: str) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("UPDATE phones SET last_seen_at=? WHERE id=?", (now_iso(), pid))
+
+    def phone_heartbeat(self, pid: str, version, uptime, battery, last_error) -> None:
+        with self.lock, self.conn:
+            self.conn.execute(
+                "UPDATE phones SET last_seen_at=?, version=COALESCE(?, version), uptime_seconds=?, battery_level=?, "
+                "charging=?, last_error_json=? WHERE id=?",
+                (now_iso(), version, uptime, battery["level"] if battery else None,
+                 int(bool(battery.get("charging"))) if battery else None,
+                 json.dumps(last_error) if last_error else None, pid))
+
+    def revoke_phone(self, pid: str) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("UPDATE phones SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now_iso(), pid))
 
     # turns and logs
     def add_turns(self, cid: str, turns: list[tuple[str, str, dict]]) -> tuple[int, int]:
