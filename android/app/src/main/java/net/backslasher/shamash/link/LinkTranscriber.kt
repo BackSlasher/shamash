@@ -127,17 +127,24 @@ class LinkTranscriber(
         for (url in target.urls) {
             val left = totalBudgetMs - (System.nanoTime() - started) / 1_000_000
             if (left <= 0) break
+            Log.i(TAG, "link: connecting $url (${describeTls(target.tls)})")
             try {
                 return connect(http, url, target.token, minOf(addressTimeoutMs, left))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "link: $url failed: ${e.message}")
+                Log.i(TAG, "link: failed $url: ${e.javaClass.simpleName}: ${e.message}")
                 last = e
             }
         }
         onLinkFailure("no address answered: ${last?.message}")
         throw last as? LinkNetworkException ?: LinkNetworkException("No PC address answered: ${last?.message}", last)
+    }
+
+    private fun describeTls(tls: TlsPolicy): String = when (tls) {
+        is TlsPolicy.Pinned -> "pin ${tls.sha256Hex.take(8)}\u2026"
+        TlsPolicy.TrustAny -> "trust any"
+        else -> "platform trust"
     }
 
     private suspend fun connect(http: OkHttpClient, url: String, token: String, timeoutMs: Long): StreamingSession {

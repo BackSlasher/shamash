@@ -9,6 +9,10 @@ state="${SHAMASH_EMU_DIR:-$HOME/vm/shamash-emu}"
 name="shamash-emu"
 image="localhost/shamash-emu:$(cat "$here/Containerfile" "$here/entry.sh" | sha256sum | cut -c1-12)"
 
+# Host TCP ports the emulator may reach (README "Reaching the host"). A change recreates the container.
+host_ports="${EMU_HOST_PORTS:-8777 18000}"
+netspec="host-ports:$host_ports"   # recorded as a container label; a change recreates the container
+
 running() { [ "$(podman inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; }
 exists() { podman container exists "$name"; }
 adb_() { podman exec "$name" adb -s emulator-5554 "$@"; }
@@ -19,8 +23,13 @@ case "$cmd" in
   start)
     podman image exists "$image" || podman build -t "$image" -f "$here/Containerfile" "$here"
     mkdir -p "$state/sdk" "$state/avd"
+    if exists && [ "$(podman inspect -f '{{index .Config.Labels "shamash.emu.net"}}' "$name")" != "$netspec" ]; then
+      echo ">> network ports changed ($host_ports); recreating the container (AVD and SDK are kept)" >&2
+      podman rm -f "$name" >/dev/null
+    fi
     if ! exists; then
       podman run -d --name "$name" --device /dev/kvm \
+        --label "shamash.emu.net=$netspec" -e "EMU_HOST_PORTS=$host_ports" \
         -v "$state/sdk:/sdk" -v "$state/avd:/avd" "$image" >/dev/null
     elif ! running; then
       podman start "$name" >/dev/null

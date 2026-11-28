@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,8 +99,9 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
                 Btn("Restart app") { actions.restartApp() }
                 Btn("Close") { actions.close() }
             }
-            Page.PAIR -> PairPage(actions, homeUrlHint) { page = Page.MENU }
+            Page.PAIR -> PairPage(actions, homeUrlHint, notice, busy) { page = Page.MENU }
             Page.STATUS -> {
+                Btn("Back") { page = Page.MENU }
                 val rows = remember { actions.statusRows() }
                 for ((k, v) in rows) {
                     Column {
@@ -124,9 +126,11 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
 }
 
 @Composable
-private fun PairPage(actions: MaintenanceActions, homeUrlHint: String?, back: () -> Unit) {
+private fun PairPage(actions: MaintenanceActions, homeUrlHint: String?, notice: String?, busy: Boolean, back: () -> Unit) {
     var home by remember { mutableStateOf(homeUrlHint?.takeIf { it.isNotBlank() } ?: actions.defaultHomeUrl) }
     var code by remember { mutableStateOf("") }
+    // A successful pairing used the code up: clear it (the URL stays for the next phone).
+    LaunchedEffect(notice, busy) { if (!busy && notice?.startsWith("Paired with") == true) code = "" }
     Body("On the PC: tray icon, \"Pair phone...\". Then scan the QR code, or type the home server address and the code shown under it.")
     Btn("Scan QR code") { actions.scanQr() }
     Body("Or enter it by hand", Dim, 16)
