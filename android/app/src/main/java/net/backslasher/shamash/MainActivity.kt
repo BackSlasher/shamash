@@ -1,6 +1,16 @@
 package net.backslasher.shamash
 
 import android.Manifest
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Process
+import android.provider.Settings
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import net.backslasher.shamash.home.PairingUri
+import net.backslasher.shamash.ui.MaintenanceActions
+import net.backslasher.shamash.ui.MaintenanceMenu
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
@@ -30,19 +40,100 @@ import net.backslasher.shamash.core.ScreenModel
 import net.backslasher.shamash.core.ShamashState
 import net.backslasher.shamash.ui.ShamashScreen
 
-/** Set by the maintenance gesture; survives activity recreation, cleared when the process dies. */
+/** Set by "Leave kiosk" in the maintenance menu; survives activity recreation, cleared when the process dies. */
 private var maintenanceUnlocked = false
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ShamashViewModel by viewModels()
     private var micGranted by mutableStateOf(false)
     private var maintenance by mutableStateOf(false)
+    private var menuOpen by mutableStateOf(false)
     // Application context and create/destroy lifetime: the screen-off broadcast arrives after the
     // activity has already been stopped, so a start/stop-scoped receiver never sees it.
     private val screenKeeper by lazy { ScreenKeeper(applicationContext) }
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
+
+    private val cameraPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) launchScan() else viewModel.setNotice("Camera permission denied. Enter the code by hand instead.")
+        }
+
+    private val scanner = registerForActivityResult(ScanContract()) { result ->
+        val text = result.contents ?: return@registerForActivityResult // cancelled
+        val req = PairingUri.parse(text)
+        if (req == null) viewModel.setNotice("That QR code is not a Shamash pairing code.") else viewModel.pair(req)
+    }
+
+    private fun launchScan() {
+        scanner.launch(
+            ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("Scan the QR code shown on the PC")
+                .setBeepEnabled(false) // no loud media
+                .setOrientationLocked(false),
+        )
+    }
+
+    private fun openSettings(action: String, fallback: String? = null) {
+        try {
+            startActivity(Intent(action))
+        } catch (e: Exception) {
+            if (fallback != null) openSettings(fallback) else viewModel.setNotice("Could not open that screen: ${e.message}")
+        }
+    }
+
+    /** Relaunches the app from a fresh process (the alarm fires after this one is gone). */
+    private fun restartApp() {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        if (launch == null) {
+            viewModel.setNotice("No launch intent found.")
+            return
+        }
+        val pi = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+        getSystemService(AlarmManager::class.java).set(AlarmManager.RTC, System.currentTimeMillis() + 700, pi)
+        finishAffinity()
+        Process.killProcess(Process.myPid())
+    }
+
+    private val menuActions = object : MaintenanceActions {
+        override val defaultHomeUrl: String get() = BuildConfig.HOME_URL_DEFAULT
+        override val lockTaskActive: Boolean get() = !maintenance && KioskPolicy.isInLockTask(this@MainActivity)
+        override fun wifi() = openSettings(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.ACTION_WIFI_SETTINGS)
+        override fun scanQr() {
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                launchScan()
+            } else {
+                cameraPermission.launch(Manifest.permission.CAMERA)
+            }
+        }
+        override fun pair(homeUrl: String, code: String) {
+            val req = PairingUri.build(homeUrl, null, code)
+            if (req == null) viewModel.setNotice("Enter the home server address (https://...) and the code.") else viewModel.pair(req)
+        }
+        override fun refreshPc() = viewModel.refreshPc()
+        override fun statusRows() = viewModel.statusRows()
+        override fun testSpeaker() = viewModel.testSpeaker()
+        override fun checkUpdates() {
+            val i = packageManager.getLaunchIntentForPackage(KioskPolicy.OBTAINIUM_PACKAGE)
+            if (i == null) {
+                viewModel.setNotice("Obtainium is not installed on this phone.")
+            } else {
+                try { startActivity(i) } catch (e: Exception) { viewModel.setNotice("Could not start Obtainium: ${e.message}") }
+            }
+        }
+        override fun androidSettings() = openSettings(Settings.ACTION_SETTINGS)
+        override fun unpair() = viewModel.unpair()
+        override fun leaveKiosk() {
+            maintenanceUnlocked = true
+            maintenance = true
+            try { stopLockTask() } catch (_: Exception) { }
+            viewModel.setNotice("Kiosk left. It stays off until the app restarts.")
+        }
+        override fun restartApp() = this@MainActivity.restartApp()
+        override fun close() { menuOpen = false; viewModel.setNotice(null) }
+    }
 
     /** Sets the media stream to `ShamashConfig.mediaVolume` (fraction of max); the volume keys then adjust that stream. */
     private fun applyMediaVolume() {
@@ -97,23 +188,34 @@ class MainActivity : ComponentActivity() {
                 )
             }
             val charge by viewModel.charge.collectAsStateWithLifecycle()
-            ShamashScreen(
-                model = shown,
-                notCharging = charge as? ChargeState.NotCharging,
-                onTap = {
-                    if (micGranted) controller.onTap() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                },
-                onPressDown = { if (micGranted) controller.onPressDown() },
-                onPressUp = { if (micGranted) controller.onPressUp() },
-                level = { levelState.value },
-                maintenance = maintenance,
-                onMaintenanceUnlock = {
-                    maintenanceUnlocked = true
-                    maintenance = true
-                    try { stopLockTask() } catch (_: Exception) { }
-                    cues.stop() // best-effort haptic and tone
-                },
-            )
+            val pairing by viewModel.pairing.collectAsStateWithLifecycle()
+            val unpaired = pairing == null && viewModel.unpaired()
+            if (menuOpen) {
+                val notice by viewModel.notice.collectAsStateWithLifecycle()
+                val busy by viewModel.busy.collectAsStateWithLifecycle()
+                MaintenanceMenu(menuActions, notice, busy, pairing?.homeUrl)
+            } else {
+                ShamashScreen(
+                    model = shown,
+                    notCharging = charge as? ChargeState.NotCharging,
+                    unpaired = unpaired,
+                    onTap = {
+                        if (unpaired) {
+                            // not paired: the button does nothing
+                        } else if (micGranted) controller.onTap() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    onPressDown = { if (micGranted && !unpaired) controller.onPressDown() },
+                    onPressUp = { if (micGranted && !unpaired) controller.onPressUp() },
+                    level = { levelState.value },
+                    maintenance = maintenance,
+                    onMaintenanceUnlock = {
+                        // Three fingers for five seconds: the owner's menu (never reachable by an ordinary tap).
+                        viewModel.setNotice(null)
+                        menuOpen = true
+                        cues.stop() // best-effort haptic and tone
+                    },
+                )
+            }
         }
     }
 

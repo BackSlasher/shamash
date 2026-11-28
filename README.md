@@ -199,9 +199,9 @@ Without device owner the app is an ordinary app: it hides the system bars (immer
 
 ### Escape hatches
 
-Lock task blocks the "Allow USB debugging?" dialog and the app has no other way out, so there are three ways back in, in order of preference. Long-pressing the power button shows the power menu (Power off / Restart) even while pinned; the three-finger 5 s hold below remains the way to unpin.
+Lock task blocks the "Allow USB debugging?" dialog and the app has no other way out, so there are three ways back in, in order of preference. Long-pressing the power button shows the power menu (Power off / Restart) even while pinned; the three-finger 5 s hold (maintenance menu, "Leave kiosk") remains the way to unpin.
 
-1. **Maintenance unlock (three-finger hold).** Hold three or more fingers on the screen for 5 seconds. The phone buzzes, lock task stops and "maintenance mode - kiosk unlocked" shows at the bottom. Unplug and replug USB so the "Allow USB debugging" dialog appears, and tick "Always allow from this computer". The app stays unlocked until the process restarts (reinstall or reboot re-locks).
+1. **Maintenance menu (three-finger hold).** Hold three or more fingers on the screen for 5 seconds. The phone buzzes and the full-screen maintenance menu opens (see "Maintenance menu" below); an ordinary tap never opens it. "Leave kiosk" in that menu (only shown while lock task is active, asks to confirm) stops lock task and shows "maintenance mode - kiosk unlocked" at the bottom. Then unplug and replug USB so the "Allow USB debugging" dialog appears, and tick "Always allow from this computer". The app stays unlocked until the process restarts (reinstall or reboot re-locks).
 2. **Safe mode.** Reboot: hold Power + Volume Down for about 10-20 s until Fastboot Mode shows, choose "Start" (or power off and on). While the boot animation runs, hold Volume Down until "Safe mode" shows in the corner. Third-party apps, including Shamash, are disabled there, so Settings and adb work. Reboot normally afterwards.
 3. **Factory reset from recovery (last resort).** Hold Power + Volume Down until Fastboot Mode shows, use the volume keys to select "Recovery Mode", press Power. At "No command" hold Power and press Volume Up once. Pick "Wipe data/factory reset", confirm, then "Reboot system now".
 
@@ -268,9 +268,59 @@ Published so far:
 
 ### Link mode (phone to PC)
 
-Since v0.1.6 the phone can stream the microphone to the PC service instead of calling ElevenLabs itself, and play the PC's spoken reply. It is off unless the build sets `-PpcLinkUrl=ws://<pc>:8777/` (debug builds only for now: plain `ws://` needs the debug cleartext config). Protocol in `docs/link-protocol.md`, phone-side notes in `android/LINK-MODE.md`, PC side in `pc/README.md` "Conversation mode". Verified 2026-11-26 against the Windows VM: a 7 s Hebrew sample sent by `tools/pclink/client.sh` came back as the exact transcript in 1.4 s, the echo reply was synthesised and streamed back as 7 s of audio, 2.5 s total; a silent 3.7 s turn from the phone itself produced an empty transcript and `done` in 0.8 s and the phone returned to idle. The Claude step ran for real on 2026-11-27 07:21 VM time once the Anthropic key was configured: Hebrew replies within the prompt's one-to-three sentences, about 2.4 s per reply, history carried between turns (`pc/README.md` "first real Claude turns").
+The phone streams the microphone to the PC service over `wss://` and plays the PC's spoken reply. It has no compiled-in PC address: it is **paired** with one PC through the home server, which relays the PC's current addresses, port, certificate fingerprint and link token (`docs/home-protocol.md` "Pairing the phone with the PC (relay)", `docs/link-protocol.md` "Transport and authentication (v2)"; phone-side notes in `android/LINK-MODE.md`, PC side in `pc/README.md`).
 
-Obtainium verified 2026-11-26 on the Pixel 7 Pro: with the release build v0.1.2 installed over adb (device owner removed first, so the switch stayed reversible), Obtainium 1.7.5 was added via `am start -a android.intent.action.VIEW -d 'obtainium://add/https://github.com/BackSlasher/shamash'`, showed "0.1.2 Installed, v0.1.3 Latest" with the right certificate hash, and after the "Install unknown apps" grant and two taps installed v0.1.3 (`installerPackageName=dev.imranr.obtainium`). The mic grant survived the update. The R8-minified release build starts and runs as an ordinary app. The phone was then put back on the debug build (it carries the link-probe receiver) and is **not** device owner at the moment; Obtainium is still installed and tracking the repo.
+How it works on the phone:
+
+- Identity: an ECDSA P-256 key in the AndroidKeyStore (alias `shamash-home`, never leaves the phone). Calls to the home server are signed (`X-Shamash-Client` / `-Timestamp` / `-Signature`); a wrong phone clock is corrected from the server's answer.
+- The pairing lives in `filesDir/pairing.json` (home URL, phone id, PC id and name, the last link record, when it was fetched, last home contact and error). No file means unpaired.
+- Each turn reads the cached record and tries the PC's addresses in order (`wss://<addr>:<port>/`, 3 s each), trusting exactly one certificate (the pinned SHA-256, no hostname check) and sending the token in `hello`. If every address fails or the PC answers `error` stage `auth`, the turn fails into the grey error screen and a background refresh of the PC record starts; a turn never waits on the home server.
+- Background sync: the PC record is refreshed at app start, every 10 minutes and after a link failure (the cached one is replaced only on success); a phone heartbeat (version, uptime, battery, last error) goes out every 5 minutes. Failures are logged and kept as "last home error" in the Status page; the grandfather never sees them.
+- An unpaired phone shows a large Hebrew notice "הטלפון לא מחובר למחשב" and the button does nothing. (A `-Pstandalone=true` build falls back to the old ElevenLabs-on-phone mode while unpaired.)
+
+**Pairing (owner):**
+
+1. On the PC: tray icon, "Pair phone...". The window shows a QR code and, under it, the code as text.
+2. On the phone: hold three fingers for 5 seconds, tap "Pair with PC", then "Scan QR code" (camera permission is pre-granted when the app is device owner; otherwise allow it once). Without a camera, type the home server URL (prefilled from the `homeUrl` build flag, if one was set) and the code.
+3. The menu says "Paired with <PC name>"; "Status" shows the addresses and the first 8 characters of the pinned fingerprint. If the PC has not reported an address yet, "Refresh PC address" fetches it once the PC service is running.
+
+Re-pairing (a reinstalled PC, a second PC) is the same steps; the phone keeps its id and is re-bound. "Unpair" forgets the PC; the key stays.
+
+#### Maintenance menu
+
+Three fingers for 5 seconds on the main screen. Owner-facing, English, large buttons, in this order:
+
+| Item | Does |
+|---|---|
+| Wi-Fi & internet | Android's internet panel (falls back to the Wi-Fi settings) |
+| Pair with PC | scan the QR code, or enter home URL and code |
+| Refresh PC address | fetches the PC record now and shows the result inline |
+| Status | app version, paired PC name and id, addresses, port, first 8 characters of the pin, record age, last home contact and error, battery and charging, device-owner and lock-task flags, Wi-Fi name if Android lets the app read it |
+| Test speaker | plays the bundled "not charging" clip at the current media volume |
+| Check for updates | starts Obtainium (`dev.imranr.obtainium`) if installed, else says so |
+| Android settings | the system Settings app |
+| Unpair | after confirmation, deletes `pairing.json` and the cached record |
+| Leave kiosk | after confirmation, stops lock task (only while it is active) |
+| Restart app | relaunches the app in a fresh process |
+| Close | back to the main screen |
+
+With `ShamashConfig.lockTask = true` the lock-task allowlist also contains `com.android.settings` (without it the Wi-Fi panel and Settings silently do not open) and Obtainium; the default (`lockTask = false`) leaves the allowlist empty. The device-owner policy also pre-grants CAMERA next to RECORD_AUDIO.
+
+#### Debug override
+
+Debug builds only (release builds blank these): `./build.sh assembleDebug -PpcLinkUrl=wss://<host>:8777/ -PpcLinkToken=<token>` (env `SHAMASH_PC_LINK_URL`, `SHAMASH_LINK_TOKEN`) talks to that PC regardless of the pairing. Add `-PpcLinkPin=<sha256 hex of the certificate>` to pin it; without a pin the debug build trusts any certificate and logs a loud warning. Resolution order per turn: debug override, then paired record, then unpaired.
+
+#### Build flags
+
+| Flag (env) | Meaning |
+|---|---|
+| `-PhomeUrl` (`SHAMASH_HOME_URL`) | default home server URL in the manual pairing form; may be empty (a public hostname, not a secret; never commit one) |
+| `-Pstandalone=true` | an unpaired phone uses ElevenLabs directly (needs `ELEVENLABS_KEY`); otherwise the key is not needed |
+| `-PpcLinkUrl`, `-PpcLinkToken`, `-PpcLinkPin` (`SHAMASH_PC_LINK_URL`, `SHAMASH_LINK_TOKEN`, `SHAMASH_LINK_PIN`) | debug override, see above |
+| `-PfakeTranscriber=true` | debug APK that never calls ElevenLabs |
+| `SHAMASH_VERSION_NAME`, `SHAMASH_VERSION_CODE`, `SHAMASH_KEYSTORE_*` | release versioning and signing |
+
+Earlier verification notes (2026-11-26/27, plain `ws://` era): the Windows VM round trip, the first real Claude turns and the Obtainium install test on the Pixel 7 Pro are recorded in `pc/README.md` and `docs/tasks.md`. The phone was put back on the debug build and is **not** device owner at the moment; Obtainium is still installed and tracking the repo. The pairing, signing, pinning and maintenance menu described here are tested by unit tests only, not yet on a phone.
 
 One release carries both halves. Order matters: `tools/release.sh --publish` first (it uses `gh release create`, which refuses an existing tag), then `SHAMASH_VERSION_NAME=<same> pc/build.sh publish pack upload`, whose `vpk upload --merge` adds the Windows assets to that release.
 

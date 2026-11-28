@@ -66,12 +66,17 @@ class LinkTranscriberTest {
 
     @After fun tearDown() { server.close() }
 
-    private fun transcriber() = LinkTranscriber(
-        url = server.url("/").toString().replaceFirst("http", "ws"),
+    private val serverUrl get() = server.url("/").toString().replaceFirst("http", "ws")
+    private val failures = CopyOnWriteArrayList<String>()
+
+    private fun transcriber(urls: List<String> = listOf(serverUrl)) = LinkTranscriber(
+        endpoint = { LinkEndpoint(urls, "secret-token", TlsPolicy.Platform) },
         client = OkHttpClient(),
         config = config,
         sinkFactory = { sinkRate = it; sink },
         device = "TestPhone",
+        addressTimeoutMs = 1_500,
+        onLinkFailure = { failures += it },
     )
 
     private fun <T> run(block: suspend () -> T): T = runBlocking { withTimeout(10_000) { block() } }
@@ -112,7 +117,7 @@ class LinkTranscriberTest {
         assertEquals(listOf("write", "write", "finish", "release"), sink.events.toList())
 
         waitFor { texts.size >= 2 && frames.size >= 3 }
-        assertEquals("""{"type":"hello","sampleRate":16000,"device":"TestPhone","mode":"conversation"}""", texts[0])
+        assertEquals("""{"type":"hello","token":"secret-token","sampleRate":16000,"device":"TestPhone","mode":"conversation"}""", texts[0])
         assertEquals("""{"type":"end"}""", texts[1])
         assertEquals(listOf(0L, 1L, 2L), frames.map { PcLinkFrame.seqOf(it) })
         assertEquals(3200, PcLinkFrame.pcmOf(frames[2]).size)
@@ -202,11 +207,45 @@ class LinkTranscriberTest {
         val url = server.url("/").toString().replaceFirst("http", "ws")
         server.close()
         try {
-            LinkTranscriber(url, OkHttpClient(), config, { sink }, "x").openStream()
+            transcriber(listOf(url)).openStream()
             fail("expected exception")
         } catch (e: Exception) {
             assertTrue(e is TranscriberError && e.isNetwork)
         }
+        assertEquals(1, failures.size) // a background refresh is requested
+    }
+
+    @Test fun triesNextAddressWhenTheFirstIsDead() = run {
+        val dead = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1").port(1).build().toString().replaceFirst("http", "ws")
+        val t = transcriber(listOf(dead, serverUrl))
+        t.openStream().finish()
+        waitFor { texts.isNotEmpty() }
+        assertTrue(texts[0].contains("\"token\":\"secret-token\""))
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun authErrorRequestsARefresh() = run {
+        onEnd = { ws -> ws.send("""{"type":"error","stage":"auth","message":"bad token"}""") }
+        val t = transcriber()
+        t.openStream().finish()
+        try {
+            t.transcribeBatch(File("x"))
+            fail("expected exception")
+        } catch (e: LinkPcException) {
+            assertEquals("pc_auth", e.errorType)
+        }
+        assertEquals(1, failures.size)
+    }
+
+    @Test fun noEndpointFailsWithoutConnecting() = run {
+        val t = LinkTranscriber({ null }, OkHttpClient(), config, onLinkFailure = { failures += it })
+        try {
+            t.openStream()
+            fail("expected exception")
+        } catch (e: LinkNotReadyException) {
+            assertTrue(e.isNetwork)
+        }
+        assertEquals(1, failures.size)
     }
 
     @Test fun cancelReplySendsCancelStopsSinkAndCloses() = run {

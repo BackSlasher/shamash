@@ -38,6 +38,11 @@ class LinkMessagesTest {
         assertEquals("""{"type":"hello","sampleRate":16000,"device":"Pixel 7","mode":"conversation","battery":{"level":71,"charging":false}}""", h)
     }
 
+    @Test fun helloCarriesTheLinkToken() {
+        val h = LinkMessages.hello("Pixel 7", 16000, null, "tok")
+        assertEquals("""{"type":"hello","token":"tok","sampleRate":16000,"device":"Pixel 7","mode":"conversation"}""", h)
+    }
+
     @Test fun helloJson() {
         val h = LinkMessages.hello("Pixel 7", 16000)
         assertEquals("""{"type":"hello","sampleRate":16000,"device":"Pixel 7","mode":"conversation"}""", h)

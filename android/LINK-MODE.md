@@ -1,14 +1,10 @@
 # Link mode (phone streams to the PC)
 
-Protocol: `docs/link-protocol.md` (unchanged). Link mode is on when `ShamashConfig.pcLinkUrl` is non-null.
+Protocol: `docs/link-protocol.md` (v2: `wss://`, pinned certificate, token in `hello`). The PC address comes from pairing (root README "Link mode"); `LinkMode.resolve` picks debug override > paired record > unpaired. `LinkTranscriber` takes its endpoint per turn.
 
 ## Build
 
-```
-./build.sh assembleDebug -PpcLinkUrl=ws://192.168.1.138:8777/
-```
-
-`SHAMASH_PC_LINK_URL` in the environment wins over `-PpcLinkUrl`. Without either, the build is standalone (ElevenLabs) exactly as before. The debug build allows cleartext `ws://`; release does not.
+Normal builds need no flags. Debug override: `./build.sh assembleDebug -PpcLinkUrl=wss://host:8777/ -PpcLinkToken=<t> [-PpcLinkPin=<sha256>]`. `-Pstandalone=true` restores ElevenLabs-on-phone for an unpaired phone.
 
 ## What changed
 

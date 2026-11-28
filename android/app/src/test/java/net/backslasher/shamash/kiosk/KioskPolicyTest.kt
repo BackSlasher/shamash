@@ -33,10 +33,14 @@ class KioskPolicyTest {
         assertTrue(KioskPolicy.isDeviceOwner(context))
         KioskPolicy.applyIfDeviceOwner(context, lockTask = true) // failing steps are logged, never thrown
         assertTrue(dpm.isLockTaskPermitted(context.packageName))
+        // The maintenance menu's Wi-Fi panel and Obtainium must stay reachable while locked.
+        assertTrue(dpm.isLockTaskPermitted("com.android.settings"))
+        assertTrue(dpm.isLockTaskPermitted("dev.imranr.obtainium"))
         // Power menu only: long-press power must still offer Power off / Restart while locked.
         assertEquals(DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS, dpm.getLockTaskFeatures(admin))
         // Regular-app mode must empty the allowlist, or lockTaskMode="if_whitelisted" locks anyway.
         KioskPolicy.applyIfDeviceOwner(context, lockTask = false)
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
     }
 }

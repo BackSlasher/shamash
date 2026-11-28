@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import net.backslasher.shamash.config.ShamashConfig
 import net.backslasher.shamash.core.BatteryReading
 import net.backslasher.shamash.pclink.PcLinkFrame
@@ -45,7 +47,8 @@ interface ReplyProvider {
  * transcript, the reply text and the reply audio back. See docs/link-protocol.md.
  */
 class LinkTranscriber(
-    private val url: String,
+    /** Where this turn connects; read at every turn from the pairing store. Null: nothing to connect to. */
+    private val endpoint: () -> LinkEndpoint?,
     private val client: OkHttpClient,
     private val config: ShamashConfig,
     private val sinkFactory: (sampleRate: Int) -> PcmSink = { AudioTrackSink(it) },
@@ -53,6 +56,15 @@ class LinkTranscriber(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Latest battery reading for the hello message; null when unknown. */
     private val battery: () -> BatteryReading? = { null },
+    /** Budget for one address (or one handshake) before the next address is tried. */
+    private val addressTimeoutMs: Long = 3_000L,
+    /** All addresses together; must stay below ShamashConfig.connectTimeoutMs so a refresh is requested on failure. */
+    private val totalBudgetMs: Long = 7_000L,
+    /**
+     * A turn failed on the link (every address dead, bad token, socket dropped before the transcript):
+     * the owner of this object refreshes the PC record in the background. Must not block.
+     */
+    private val onLinkFailure: (String) -> Unit = {},
 ) : Transcriber, ReplyProvider {
 
     private sealed interface Event {
@@ -100,6 +112,35 @@ class LinkTranscriber(
     override suspend fun openStream(): StreamingSession {
         _heard.value = ""
         _replyText.value = ""
+        val target = endpoint()
+        if (target == null || target.urls.isEmpty()) {
+            onLinkFailure("no PC address")
+            throw LinkNotReadyException("No PC address is known yet")
+        }
+        val http = try {
+            client.withTlsPolicy(target.tls)
+        } catch (e: Exception) {
+            throw LinkNetworkException("TLS setup failed: ${e.message}", e)
+        }
+        var last: Throwable? = null
+        val started = System.nanoTime()
+        for (url in target.urls) {
+            val left = totalBudgetMs - (System.nanoTime() - started) / 1_000_000
+            if (left <= 0) break
+            try {
+                return connect(http, url, target.token, minOf(addressTimeoutMs, left))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "link: $url failed: ${e.message}")
+                last = e
+            }
+        }
+        onLinkFailure("no address answered: ${last?.message}")
+        throw last as? LinkNetworkException ?: LinkNetworkException("No PC address answered: ${last?.message}", last)
+    }
+
+    private suspend fun connect(http: OkHttpClient, url: String, token: String, timeoutMs: Long): StreamingSession {
         val events = Channel<Event>(Channel.UNLIMITED)
         val opened = CompletableDeferred<Unit>()
         val listener = object : WebSocketListener() {
@@ -131,18 +172,22 @@ class LinkTranscriber(
             }
         }
         val ws = try {
-            client.newWebSocket(Request.Builder().url(url).build(), listener)
+            http.newWebSocket(Request.Builder().url(url).build(), listener)
         } catch (e: IllegalArgumentException) {
             throw LinkNetworkException("Bad link URL: ${e.message}", e)
         }
         val t = Turn(ws, events)
         try {
-            opened.await()
+            withTimeout(timeoutMs) { opened.await() }
+        } catch (e: TimeoutCancellationException) {
+            t.closeSocket()
+            ws.cancel()
+            throw LinkNetworkException("Connect to $url timed out", e)
         } catch (e: Throwable) {
             t.closeSocket()
             throw e
         }
-        if (!ws.send(LinkMessages.hello(device, config.sampleRate, battery()))) {
+        if (!ws.send(LinkMessages.hello(device, config.sampleRate, battery(), token))) {
             t.closeSocket()
             throw LinkNetworkException("Could not send hello")
         }
@@ -197,6 +242,12 @@ class LinkTranscriber(
                     is Event.Binary -> Unit
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is LinkPcException) onLinkFailure(e.message ?: "link error")
+            else if (e.errorType == "pc_auth") onLinkFailure("PC refused the token: ${e.message}")
+            throw e
         } finally {
             if (!ok) {
                 t.replyPending = false

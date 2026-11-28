@@ -18,8 +18,21 @@ val shamashVersionCode: Int = config("SHAMASH_VERSION_CODE")?.toInt() ?: 1
 // -PfakeTranscriber=true builds an APK that never calls ElevenLabs.
 val fakeTranscriber: Boolean = config("fakeTranscriber")?.toBoolean() ?: false
 
-// -PpcLinkUrl=ws://host:8777/ (or env SHAMASH_PC_LINK_URL) builds "link mode": the phone streams to the PC.
+// Debug-only override of the paired PC: -PpcLinkUrl=wss://host:8777/ (env SHAMASH_PC_LINK_URL) with
+// -PpcLinkToken=<t> (env SHAMASH_LINK_TOKEN) and optionally -PpcLinkPin=<sha256 hex of the certificate>.
+// Without a pin the debug build trusts any certificate. Release builds ignore all three (blanked below).
 val pcLinkUrl: String = config("SHAMASH_PC_LINK_URL") ?: config("pcLinkUrl") ?: ""
+val pcLinkToken: String = config("SHAMASH_LINK_TOKEN") ?: config("pcLinkToken") ?: ""
+val pcLinkPin: String = config("SHAMASH_LINK_PIN") ?: config("pcLinkPin") ?: ""
+
+// -Pstandalone=true: an unpaired phone talks to ElevenLabs directly (the old mode). Otherwise it shows
+// "not connected to the PC" until it is paired.
+val standalone: Boolean = config("standalone")?.toBoolean() ?: false
+
+// Default home server URL for the manual pairing form (a public hostname, not a secret; may be empty).
+val homeUrlDefault: String = config("SHAMASH_HOME_URL") ?: config("homeUrl") ?: ""
+
+fun bcString(v: String) = "\"${v.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
 // ElevenLabs key: environment ELEVENLABS_KEY first, then elevenlabs.key in android/local.properties.
 val elevenLabsKey: String = run {
@@ -29,7 +42,7 @@ val elevenLabsKey: String = run {
         Properties().also { p -> localProps.inputStream().use { p.load(it) } }
             .getProperty("elevenlabs.key")?.takeIf { it.isNotBlank() }
     } else null
-    fromEnv ?: fromFile ?: throw GradleException(
+    fromEnv ?: fromFile ?: if (!standalone && !fakeTranscriber) "" else throw GradleException(
         "ElevenLabs API key not configured. Provide it either as the ELEVENLABS_KEY " +
             "environment variable (build.sh reads it from <repo>/.env) or as " +
             "elevenlabs.key=... in android/local.properties.",
@@ -51,7 +64,11 @@ android {
         versionCode = shamashVersionCode
         versionName = shamashVersionName
         buildConfigField("String", "ELEVENLABS_KEY", "\"$elevenLabsKey\"")
-        buildConfigField("String", "PC_LINK_URL", "\"${pcLinkUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "PC_LINK_URL", bcString(pcLinkUrl))
+        buildConfigField("String", "PC_LINK_TOKEN", bcString(pcLinkToken))
+        buildConfigField("String", "PC_LINK_PIN", bcString(pcLinkPin))
+        buildConfigField("String", "HOME_URL_DEFAULT", bcString(homeUrlDefault))
+        buildConfigField("boolean", "STANDALONE", standalone.toString())
         buildConfigField("boolean", "FAKE_TRANSCRIBER", fakeTranscriber.toString())
     }
 
@@ -73,6 +90,9 @@ android {
         }
         release {
             manifestPlaceholders["testOnly"] = "false"
+            buildConfigField("String", "PC_LINK_URL", "\"\"")
+            buildConfigField("String", "PC_LINK_TOKEN", "\"\"")
+            buildConfigField("String", "PC_LINK_PIN", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -128,9 +148,12 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.zxing.embedded)
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)

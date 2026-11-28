@@ -39,8 +39,9 @@ object LinkMessages {
         LinkMessage.Unknown
     }
 
-    fun hello(device: String, sampleRate: Int, battery: BatteryReading? = null): String = buildJsonObject {
+    fun hello(device: String, sampleRate: Int, battery: BatteryReading? = null, token: String? = null): String = buildJsonObject {
         put("type", "hello")
+        if (token != null) put("token", token)
         put("sampleRate", sampleRate)
         put("device", device)
         put("mode", "conversation")
@@ -67,4 +68,10 @@ class LinkNetworkException(message: String, cause: Throwable? = null) :
 class LinkPcException(stage: String, message: String) : Exception(message.ifBlank { "PC error in $stage" }), TranscriberError {
     override val errorType: String = "pc_$stage"
     override val isNetwork: Boolean get() = false
+}
+
+/** No PC to talk to: not paired yet, or the cached PC record has no usable address. */
+class LinkNotReadyException(message: String) : Exception(message), TranscriberError {
+    override val errorType: String = "not_ready"
+    override val isNetwork: Boolean get() = true
 }

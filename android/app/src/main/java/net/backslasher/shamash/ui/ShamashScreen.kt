@@ -74,6 +74,8 @@ fun ShamashScreen(
     level: () -> Float = { 0f },
     /** Non-null while the phone has been unplugged past the grace period: a banner is drawn over everything. */
     notCharging: ChargeState.NotCharging? = null,
+    /** True while the phone is not paired with a PC (and the build is not standalone): a notice replaces everything. */
+    unpaired: Boolean = false,
 ) {
     val unlock by rememberUpdatedState(onMaintenanceUnlock)
     val tap by rememberUpdatedState(onTap)
@@ -149,7 +151,13 @@ fun ShamashScreen(
             )
         }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            if (model.state == ShamashState.ERROR) {
+            if (unpaired) {
+                BasicText(
+                    "הטלפון לא מחובר למחשב",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                    style = textStyle(64).copy(textAlign = TextAlign.Center),
+                )
+            } else if (model.state == ShamashState.ERROR) {
                 ErrorContent(model)
             } else if (model.reply.isEmpty() && (model.state == ShamashState.IDLE || model.state == ShamashState.LISTENING)) {
               if (model.transcript.isNotEmpty()) {
@@ -163,7 +171,9 @@ fun ShamashScreen(
             } else {
                 HeardAndReply(model)
             }
-            if (model.state == ShamashState.LISTENING) {
+            if (unpaired) {
+                // nothing else: the button does nothing
+            } else if (model.state == ShamashState.LISTENING) {
                 LevelMeter(level)
                 Hint("לחץ שוב כשסיימת")
             } else if (model.state == ShamashState.WORKING) {

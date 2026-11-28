@@ -46,7 +46,12 @@ object KioskPolicy {
 
         // The manifest's lockTaskMode="if_whitelisted" locks the task automatically whenever the
         // package is allowlisted, so with lockTask=false the allowlist must be empty.
-        step("lock task packages") { dpm.setLockTaskPackages(admin, if (lockTask) arrayOf(pkg) else emptyArray()) }
+        // With lock task on, the maintenance menu's "Wi-Fi & internet" opens the system Settings panel, which
+        // lives in com.android.settings: it must be allowlisted or the panel silently does not show. Obtainium
+        // ("Check for updates") needs the same. Not installed packages in the list are harmless.
+        step("lock task packages") {
+            dpm.setLockTaskPackages(admin, if (lockTask) lockTaskPackages(pkg) else emptyArray())
+        }
         // Only the power menu (long-press power: Power off / Restart) stays reachable while locked;
         // no home, overview, notifications, system info or keyguard.
         step("lock task features") { dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS) }
@@ -77,22 +82,30 @@ object KioskPolicy {
         )) {
             step("restriction $r") { dpm.addUserRestriction(admin, r) }
         }
-        step("microphone grant") {
-            if (dpm.canAdminGrantSensorsPermissions()) {
-                try {
-                    val ok = dpm.setPermissionGrantState(
-                        admin, pkg, Manifest.permission.RECORD_AUDIO,
-                        DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
-                    )
-                    Log.i(TAG, "kiosk: RECORD_AUDIO grant ${if (ok) "applied" else "refused (returned false)"}")
-                } catch (e: SecurityException) {
-                    Log.w(TAG, "kiosk: RECORD_AUDIO grant not allowed: ${e.message}")
+        // The camera is only used to scan the pairing QR code (maintenance menu).
+        for (permission in listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)) {
+            step("grant $permission") {
+                if (dpm.canAdminGrantSensorsPermissions()) {
+                    try {
+                        val ok = dpm.setPermissionGrantState(
+                            admin, pkg, permission, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
+                        )
+                        Log.i(TAG, "kiosk: $permission grant ${if (ok) "applied" else "refused (returned false)"}")
+                    } catch (e: SecurityException) {
+                        Log.w(TAG, "kiosk: $permission grant not allowed: ${e.message}")
+                    }
+                } else {
+                    Log.w(TAG, "kiosk: admin cannot grant sensor permissions; the $permission dialog will show")
                 }
-            } else {
-                Log.w(TAG, "kiosk: admin cannot grant sensor permissions; microphone dialog will show")
             }
         }
     }
+
+    const val SETTINGS_PACKAGE = "com.android.settings"
+    const val OBTAINIUM_PACKAGE = "dev.imranr.obtainium"
+
+    /** The lock-task allowlist when [ShamashConfig.lockTask] is on. */
+    fun lockTaskPackages(own: String): Array<String> = arrayOf(own, SETTINGS_PACKAGE, OBTAINIUM_PACKAGE)
 
     /** Starts lock task mode when device owner and not already locked. Never called for ordinary installs. */
     fun enterLockTaskIfPossible(activity: Activity) {
