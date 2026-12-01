@@ -359,7 +359,7 @@ Confirmation needed: none.
 Seed data for the VM: the `word-picture` seed with one inserted picture.
 Done when: the picture is rotated, `undo_last_edit` restores it, the scenario passes.
 
-### Reading what is on the screen on the first ask       status: backlog
+### Reading what is on the screen on the first ask       status: built (prompt; VM scenario pending)
 Ask: "אתה יכול להגיד לי מה הטקסט שנמצא בתמונה?" (his PC, 2026-12-01: the first ask was logged as a missing feature; the second, which named the business card on screen, used `look_at_screen` and read the address correctly)
 What should happen: when he asks what is written in a picture, on the screen, in a window or "here", the model calls `look_at_screen` first and only reports a missing feature if the screenshot does not show it. System-prompt sentence plus a scenario with a picture open in the Photos app or in Word.
 Must never: answer from memory about what a picture shows.
