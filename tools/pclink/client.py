@@ -20,6 +20,8 @@ TLS and token (the PC link is wss:// with a self-signed certificate and a shared
 Streams the WAV (16 kHz mono 16-bit, resampled if needed) as 100 ms frames at real-time pace
 (or as fast as possible with --fast), sends `end`, prints every text message with a timestamp,
 and writes the reply PCM to reply.wav. Exit code 0 on `done`, 1 on `error`, 2 on protocol trouble.
+A `working` keep-alive from the PC is not printed with the rest; it goes to stderr as `working tool find_duplicates 15000ms`
+(or `working llm 5000ms`), so a human sees that a long turn is alive. Other message types a client does not know are ignored.
 """
 import asyncio
 import contextlib
@@ -114,6 +116,9 @@ async def run(url: str, wav_in: str | None, wav_out: str | None, probe: bool, fa
                 t = m.get("type")
                 if t == "ack":
                     continue
+                if t == "working":  # keep-alive from a long tool or model call; a human can watch it on stderr
+                    print(f"working {m.get('stage')} " + (f"{m['name']} " if m.get("name") else "") + f"{m.get('ms')}ms", file=sys.stderr, flush=True)
+                    continue
                 text = m.get("text")
                 log(f"<- {t}" + (f": {text}" if text is not None else "") + (f" {m}" if t in ("summary", "error") else ""))
                 if t == "done":
@@ -171,7 +176,10 @@ async def run_tool(url: str, name: str, raw_input: str) -> int:
     async with connect(url) as ws:
         await ws.send(json.dumps({"type": "tool", "token": TOKEN, "name": name, "input": tool_input}))
         try:
-            m = json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
+            while True:  # a `working` keep-alive is not the answer
+                m = json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
+                if m.get("type") != "working":
+                    break
         except (asyncio.TimeoutError, websockets.ConnectionClosed):
             print("error: no reply (is allowTextTurns on?)")
             return 2

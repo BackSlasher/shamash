@@ -1,0 +1,31 @@
+{
+  "name": "long-tool-keepalive",
+  "setup": [
+    "$s = \"$env:USERPROFILE\\Documents\\מאמרים\"; $c = \"$env:USERPROFILE\\Documents\\מאמרים-עותק-בדיקה\"; if (Test-Path $c) { Remove-Item $c -Recurse -Force -ErrorAction SilentlyContinue }; Copy-Item $s $c -Recurse"
+  ],
+  "turns": [
+    {
+      "say": "תחכה בבקשה 70 שניות",
+      "expect_tools": [
+        "wait_for_test"
+      ],
+      "only_tools": [
+        "wait_for_test"
+      ],
+      "expect_result_prefix": {
+        "wait_for_test": "waited 70"
+      },
+      "expect_working": true,
+      "max_total_ms": 150000
+    }
+  ],
+  "expect_state": [
+    {
+      "ps": "if (Test-Path \"$env:USERPROFILE\\Documents\\מאמרים-עותק-בדיקה\") { 'seed copy present' } else { 'missing' }",
+      "equals": "seed copy present"
+    }
+  ],
+  "teardown": [
+    "Remove-Item \"$env:USERPROFILE\\Documents\\מאמרים-עותק-בדיקה\" -Recurse -Force -ErrorAction SilentlyContinue"
+  ]
+}

@@ -69,6 +69,8 @@ One JSON file per scenario in this folder, run in file-name order:
 - `forbid_tools`: none of these may be called in the turn. `only_tools` (extension): no tool outside this list may be called.
 - `expect_result_prefix`: some call of that tool must have a result starting with the text. The per-turn JSON
   (`%LocalAppData%\Shamash\pclink\*.json`) carries `resultPrefix`, the first 80 characters of each tool result (added with this suite).
+- `expect_working: true`: at least one `working` keep-alive message must have reached the client during the turn (the client prints
+  them on stderr as `working tool <name> <ms>ms`; `check.py` counts those lines). `working` messages are otherwise never a failure.
 - `max_total_ms`: bound on `timingsMs.total` of the turn.
 - A turn that reports an `error` in its JSON fails the scenario.
 - Turns of a scenario run in one conversation; the history is reset between scenarios (see above), so a scenario's first turn
@@ -85,6 +87,7 @@ One JSON file per scenario in this folder, run in file-name order:
 | `mail-attachment` | `tools/winvm/harness/outlook-seed-mail.ps1` (run in the interactive session through a scheduled task, like `word-edit.ps1`) puts two mails in the Inbox: a `.docx` attached and a `tool.exe` attached. "what is in the attached file" -> `list_recent_mail`, `read_mail` (result starts `from:`), `save_attachment` (result starts `Documents/Shamash/מצורפים/`), `read_document`; the second mail -> `save_attachment` result `error: attachment type not supported`, no `open_file`; state: the saved `.docx` is the only file in `Documents\Shamash\מצורפים`, both test mails are still in the Inbox (`-Count` is 2; the tools never delete mail); teardown removes the mails and the folder. The repo has no PST fixture, so the mails are created at run time; needs the harness folder in `~/vm/shamash-win11/shared/harness/` and the seed letter `Documents\מכתבים\מכתב לעירייה.docx` |
 | `dedup-ask-then-no` | `find_duplicates` on the articles folder, no `apply_plan`; after "no" still none and no `כפולים` folder |
 | `dedup-yes-undo` | "yes" applies the plan, "put everything back" calls `undo_plan`; `כפולים` is absent or has no files |
+| `long-tool-keepalive` | "wait 70 seconds, please" calls `wait_for_test` (a test-only tool, present because `allowTextTurns` is on), the result starts `waited 70`, no other tool runs, the turn ends without error and at least one `working` keep-alive arrived (`expect_working`); a copy of the articles seed folder is made in setup and removed in teardown. Not yet run on the VM |
 | `index-down` | `WSearch` stopped: `search_documents` returns `error:` and no other tool runs; teardown starts the service, `run.sh` then waits 70 s |
 | `same-name-identity` | two `Reading list.docx` (Desktop and `Documents\Desktop stuff`): open one, the other is reported as "not open; a different file", close |
 | `word-dialog` | "is Word showing something" calls `describe_office_dialogs` or, with no Word running, `look_at_screen`; never a click or close |

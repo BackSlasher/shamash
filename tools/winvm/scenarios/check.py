@@ -113,6 +113,11 @@ def check_turn(turn: dict, data: dict, wall_ms: int) -> list[str]:
     return errs
 
 
+def working_count(stderr: str) -> int:
+    """How many `working` keep-alives the client printed on stderr (`working tool find_duplicates 15000ms`)."""
+    return sum(1 for line in stderr.splitlines() if line.startswith("working "))
+
+
 def run_turn(turn: dict, url: str, tts: bool = False) -> list[str]:
     before, _ = newest_turn()
     t0 = time.time()
@@ -129,7 +134,13 @@ def run_turn(turn: dict, url: str, tts: bool = False) -> list[str]:
         time.sleep(1)
     if name == before or data is None:
         return ["no new per-turn JSON appeared in the pclink folder"]
-    return check_turn(turn, data, wall)
+    errs = check_turn(turn, data, wall)
+    seen = working_count(r.stderr)
+    if seen:
+        print(f"  {seen} working keep-alive message(s) seen")
+    if turn.get("expect_working") and not seen:
+        errs.append("expected at least one `working` keep-alive message from the PC, saw none")
+    return errs
 
 
 def main() -> int:
