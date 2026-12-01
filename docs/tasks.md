@@ -338,7 +338,7 @@ Confirmation needed: before Enable Editing.
 Seed data for the VM: a .docx with the Zone.Identifier stream set (download it inside the VM or write the stream), opened in Word.
 Done when: the word count and a read-aloud work while the yellow bar is still up, and "כן, תאפשר עריכה" removes the bar.
 
-### Long tools must not drop the phone                  status: backlog
+### Long tools must not drop the phone                  status: tested-vm+emulator (0.1.31: PC `working` keep-alive every 5 s during tool and model stages; phone idle timer 60 s reset by every message, no idle limit once audio plays, 5-min hard cap with "זה לוקח יותר מדי זמן"; find_duplicates near pass capped at 20,000 chars/file, PDFs over 5 MB skipped, 20 s budget, `near-duplicate check: partial (time budget)`; plan file brought to front; test-only `wait_for_test` tool behind allowTextTurns and a debug-only phone TURN broadcast for text turns; emulator 70 s and 120 s turns held WORKING and replied, suite scenario `long-tool-keepalive` saw 13 keep-alives)
 Ask: "יש לי תיקייה פתוחה שנקראת X, תעשה תוכנית כדי לסדר אותה" (seen on his PC 2026-12-01 11:57: the first-day "סלט למיון וסידור" turn)
 What happened: `find_duplicates` on a 172-file books folder took 56 s (the near-duplicate pass reads the full text of every .pdf/.docx/.txt), the phone's reply timeout is 60 s (`linkReplyTimeoutMs`), so the phone gave up with "אין חיבור" (a timeout is classed as no network) and the PC logged `turn: cancelled at llm`. The plan file had already been written and opened in Notepad behind Word, and the reply that would have explained it never came.
 What should happen: (a) the PC sends a keep-alive while a tool or the model is still running, `{"type":"working","stage":"tool"|"llm","name":"<tool>","ms":N}` every 5 s (docs/link-protocol.md), and the phone resets its reply timer on every message from the PC, keeps the "רגע..." screen, and only fails after a hard cap of 5 minutes with its own message ("זה לוקח יותר מדי זמן"); (b) `find_duplicates` gets a time budget: the near-duplicate pass reads at most the first 20,000 characters of each file, skips PDFs over 5 MB, and stops after 20 s, saying in the result `near-duplicate check: partial (time budget)`; exact duplicates (size + hash) are always complete; (c) a tool that overruns the budget is still reported, never silently cut; (d) the plan file that `find_duplicates` opens must be brought to the front with the same focus workaround as `focus_document` (today it opens behind the active window), and the result line says so.
@@ -347,6 +347,13 @@ Spoken result: unchanged; the phone simply waits.
 Confirmation needed: none.
 Seed data for the VM: a folder with 150 PDFs of 1-3 MB (generated) plus the existing dedup seed.
 Done when: the scenario's turn with that folder completes with a reply and the phone test (emulator, `tools/pclink`) shows no timeout at 90 s of tool time; the plan file is in front.
+
+### What time is it                                      status: backlog
+Ask: "מה השעה?" (asked on the emulator sanity turn 2026-12-01; the model filed a missing feature)
+What should happen: the system prompt carries the PC's current local date and time at the start of every turn (the Hebrew weekday and date too), so "מה השעה", "איזה יום היום" and "מה התאריך" are answered without a tool; nothing is logged as missing.
+Must never: guess the time from training data.
+Spoken result: "השעה שבע ורבע בערב, יום שני".
+Done when: a scenario asks the time and no tool is called and no missing feature is filed.
 
 ### Background jobs for long tools                       status: backlog (owner 2026-12-01: keep-alive first, this next)
 Ask: the same "תעשה תוכנית כדי לסדר את התיקייה" on a big folder; with the keep-alive he waits in front of a yellow pulse for a minute with no voice.
