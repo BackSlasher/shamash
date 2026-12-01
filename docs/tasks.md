@@ -348,7 +348,8 @@ Confirmation needed: none.
 Seed data for the VM: a folder with 150 PDFs of 1-3 MB (generated) plus the existing dedup seed.
 Done when: the scenario's turn with that folder completes with a reply and the phone test (emulator, `tools/pclink`) shows no timeout at 90 s of tool time; the plan file is in front.
 
-### Rotate a picture in Word                             status: backlog
+### Rotate a picture in Word                             status: built (unit-tested; VM scenario pending)
+Built 2026-12-01: `rotate_picture` in `WordPictureTools.cs` (rotation is added to the shape's current one and kept within 0 to 360; an inline picture is converted with `ConvertToShape()` inside the same undo record and the result adds `; wrap changed to <actual wrap>`). Unit tests cover only the static parts (degrees, rotation arithmetic, wording, registration, prompt) because the COM side has no fake seam; still to verify on the VM: cases 17f to 17l and the `word-rotate-picture` scenario, in particular that the converted shape keeps its position and size and the wrap Word gives it.
 Ask: "בוורד יש תמונה. אתה יכול לסובב אותה?" (his PC, 2026-12-01)
 Also phrased as: "תסובב את התמונה", "התמונה הפוכה"
 What should happen: `rotate_picture` with `degrees` (90, -90, 180, or any number) on the selected picture, else the last inserted one (the same resolution rule as `set_picture_wrap`): `Shape.Rotation` / `InlineShape` converted to a shape if needed (verify on the VM whether inline shapes rotate in Word 2016; `InlineShape.ConvertToShape()` is the fallback and changes the wrap, which the result must say). One undo step. The model reads back "סובבתי את התמונה ב-90 מעלות" and that it can be undone.
