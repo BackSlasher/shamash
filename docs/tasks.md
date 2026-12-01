@@ -305,7 +305,7 @@ Confirmation needed: none.
 Seed data for the VM: Outlook closed, then Outlook open behind Word.
 Done when: both cases end with the program's window active.
 
-### Read a mail attachment                               status: backlog
+### Read a mail attachment                               status: built (unit tests; VM pending)
 Ask: "מה חוות הדעת שבמייל?", "תקרא לי את הקובץ שמצורף למייל"
 Also phrased as: "מה כתוב בקובץ ששלחו לי?"
 What should happen: `read_mail` lists the attachments with ids; a tool saves a chosen attachment to a fixed folder under Documents (never overwriting, `(2)` suffix) and returns the path so the document tools can read or open it. The first day he asked for an opinion that was a .docx attached to an email; the model could only report that attachments are out of reach, and he opened it by hand.

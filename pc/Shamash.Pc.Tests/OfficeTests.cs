@@ -198,7 +198,7 @@ public class OfficeTests
     public async Task OutlookTools_WindowsOnlyElsewhere_AndGuards()
     {
         var tools = OutlookTools.Create().ToDictionary(t => t.Name);
-        Assert.Equal(["list_mail_accounts", "list_recent_mail", "read_mail", "draft_reply", "send_draft"], tools.Keys.ToArray());
+        Assert.Equal(["list_mail_accounts", "list_recent_mail", "read_mail", "draft_reply", "send_draft", "save_attachment"], tools.Keys.ToArray());
         if (!OperatingSystem.IsWindows())
         {
             Assert.Equal("error: Windows only", await tools["list_mail_accounts"].RunAsync(J("{}"), default));

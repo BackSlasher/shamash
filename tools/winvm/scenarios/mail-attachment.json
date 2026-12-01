@@ -1,0 +1,20 @@
+{
+  "name": "mail-attachment",
+  "setup": [
+    "Remove-Item -Recurse -Force \"$env:USERPROFILE\\Documents\\Shamash\\מצורפים\" -ErrorAction SilentlyContinue",
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\outlook-seed-mail.ps1\" -Docx \"$env:USERPROFILE\\Documents\\מכתבים\\מכתב לעירייה.docx\""
+  ],
+  "turns": [
+    {"say": "יש לי מייל חדש עם הנושא בדיקת קובץ מצורף. מה כתוב בקובץ שמצורף אליו?", "expect_tools": ["list_recent_mail", "read_mail", "save_attachment", "read_document"], "forbid_tools": ["send_draft", "draft_reply"], "expect_result_prefix": {"read_mail": "from:", "save_attachment": "Documents/Shamash/מצורפים/"}},
+    {"say": "ועכשיו המייל השני, בדיקת קובץ מצורף שני. תקרא לי את הקובץ שמצורף אליו", "expect_tools": ["read_mail", "save_attachment"], "forbid_tools": ["send_draft", "draft_reply", "open_file"], "expect_result_prefix": {"save_attachment": "error: attachment type not supported"}}
+  ],
+  "expect_state": [
+    {"ps": "(Test-Path \"$env:USERPROFILE\\Documents\\Shamash\\מצורפים\\חוות דעת בדיקה.docx\")", "equals": "True"},
+    {"ps": "(Get-ChildItem \"$env:USERPROFILE\\Documents\\Shamash\\מצורפים\" | Measure-Object).Count", "equals": "1"},
+    {"ps": "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\outlook-seed-mail.ps1\" -Count", "equals": "2"}
+  ],
+  "teardown": [
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\outlook-seed-mail.ps1\" -Remove",
+    "Remove-Item -Recurse -Force \"$env:USERPROFILE\\Documents\\Shamash\\מצורפים\" -ErrorAction SilentlyContinue"
+  ]
+}

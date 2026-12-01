@@ -74,10 +74,170 @@ public static partial class MailText
     }
 }
 
+/// <summary>One attachment of a mail as Outlook lists it. IsFile is false for OLE objects, links and embedded mails.</summary>
+public sealed record MailAttachment(string Name, long Size, bool IsFile = true);
+
+/// <summary>Seam over a mail's attachments, so the save rules are testable without Outlook.</summary>
+public interface IMailAttachments
+{
+    /// <summary>Attachments in Outlook's order; null when the item is not a mail message.</summary>
+    IReadOnlyList<MailAttachment>? List((string EntryId, string StoreId) mail);
+    /// <summary>Writes attachment <paramref name="index"/> (1-based) to <paramref name="path"/>. Reads the mail, changes nothing in it.</summary>
+    void Save((string EntryId, string StoreId) mail, int index, string path);
+}
+
+/// <summary>Rules for save_attachment, pure so they run everywhere.</summary>
+public static class AttachmentRules
+{
+    public const string FolderName = "מצורפים";
+    public static readonly IReadOnlySet<string> Allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".docx", ".doc", ".pdf", ".txt", ".rtf", ".xlsx",
+        ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp",
+    };
+
+    /// <summary>"12 KB" (rounded up, at least 1).</summary>
+    public static string Kb(long bytes) => $"{Math.Max(1, (bytes + 1023) / 1024)} KB";
+
+    /// <summary>"1. a.docx (12 KB), 2. b.pdf (3 KB)", or "none".</summary>
+    public static string Format(IReadOnlyList<MailAttachment> list) =>
+        list.Count == 0 ? "none" : string.Join(", ", list.Select((a, i) => $"{i + 1}. {a.Name} ({Kb(a.Size)})"));
+
+    /// <summary>1-based index of the attachment the model named: a number, else the exact name, else a name fragment (must be unambiguous). Null when none or several match.</summary>
+    public static int? Pick(IReadOnlyList<MailAttachment> list, string arg)
+    {
+        arg = arg.Trim();
+        if (int.TryParse(arg, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n))
+            return n >= 1 && n <= list.Count ? n : null;
+        var exact = Enumerable.Range(1, list.Count).Where(i => string.Equals(list[i - 1].Name, arg, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (exact.Count == 1) return exact[0];
+        if (exact.Count > 1) return null;
+        var part = Enumerable.Range(1, list.Count).Where(i => list[i - 1].Name.Contains(arg, StringComparison.OrdinalIgnoreCase)).ToList();
+        return part.Count == 1 ? part[0] : null;
+    }
+
+    /// <summary>The file name alone: no directories, no characters Windows refuses; null when nothing usable is left.</summary>
+    public static string? SafeName(string name)
+    {
+        var n = name.Replace('\\', '/');
+        n = n[(n.LastIndexOf('/') + 1)..];
+        var bad = Path.GetInvalidFileNameChars();
+        n = new string(n.Select(c => bad.Contains(c) || c < ' ' ? '_' : c).ToArray()).Trim().TrimEnd('.');
+        return n.Length == 0 || n.All(c => c == '_') ? null : n;
+    }
+
+    /// <summary>folder\name, or folder\name (2), (3)... while the name is taken. Never an existing file.</summary>
+    public static string FreePath(string folder, string name)
+    {
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var ext = Path.GetExtension(name);
+        var candidate = Path.Combine(folder, name);
+        for (var i = 2; File.Exists(candidate) || Directory.Exists(candidate); i++)
+            candidate = Path.Combine(folder, $"{stem} ({i}){ext}");
+        return candidate;
+    }
+
+    /// <summary>The root that holds Documents: the one named Documents (or מסמכים), else the first.</summary>
+    public static string? DocumentsRoot(IReadOnlyList<string> roots) =>
+        roots.FirstOrDefault(r => PathGuard.RootName(r).Equals("Documents", StringComparison.OrdinalIgnoreCase) || PathGuard.RootName(r) == "מסמכים") ?? roots.FirstOrDefault();
+}
+
+/// <summary>Saves one attachment of a mail under Documents\Shamash\מצורפים and returns the path the document tools accept. Reads the mail only.</summary>
+public sealed class SaveAttachmentTool(MailIdMap ids, IReadOnlyList<string> roots, IMailAttachments? source = null) : IAgentTool
+{
+    public string Name => "save_attachment";
+    public string Description =>
+        "Saves one attachment of a mail (id from list_recent_mail, attachment number or name from read_mail) into the Documents folder Shamash/מצורפים, never overwriting an existing file, and returns the saved path as document tools take it. " +
+        "Only .docx, .doc, .pdf, .txt, .rtf, .xlsx and pictures are saved. Then call read_document (or open_file) with that path. Does not open, run, change or delete anything in the mail.";
+    public string InputSchema => """
+        {"type":"object","properties":{"id":{"type":"string","description":"Mail id"},"attachment":{"type":"string","description":"The attachment's number from read_mail, or its name"}},"required":["id","attachment"]}
+        """;
+
+    public Task<string> RunAsync(JsonElement input, CancellationToken ct) => Task.Run(() => Run(input), ct);
+
+    private string Run(JsonElement input)
+    {
+        var id = ToolText.GetString(input, "id");
+        if (string.IsNullOrWhiteSpace(id)) return "error: id is required";
+        string? arg = ToolText.GetString(input, "attachment");
+        if (arg is null && input.ValueKind == JsonValueKind.Object && input.TryGetProperty("attachment", out var a) && a.ValueKind == JsonValueKind.Number) arg = a.GetRawText();
+        if (string.IsNullOrWhiteSpace(arg)) return "error: attachment is required";
+        if (!ids.TryGet(id, out var entry, out var store)) return "error: unknown id; call list_recent_mail first";
+        if (AttachmentRules.DocumentsRoot(roots) is not { } root) return "error: no document root is configured";
+        return source is null ? OfficeCom.Guarded(() => Save(CreateOutlook(), (entry, store), arg, root)) : Save(source, (entry, store), arg, root);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static IMailAttachments CreateOutlook() => new OutlookAttachments();
+
+    private static string Save(IMailAttachments src, (string EntryId, string StoreId) mail, string arg, string root)
+    {
+        var list = src.List(mail);
+        if (list is null) return "error: not a mail message";
+        if (list.Count == 0) return "error: the mail has no attachments";
+        if (AttachmentRules.Pick(list, arg) is not { } index)
+            return $"error: no single attachment matches \"{arg.Trim()}\"; attachments: {AttachmentRules.Format(list)}";
+        var att = list[index - 1];
+        var ext = Path.GetExtension(att.Name);
+        if (!att.IsFile || !AttachmentRules.Allowed.Contains(ext))
+            return $"error: attachment type not supported ({(ext.Length == 0 ? "no extension" : ext.ToLowerInvariant())})";
+        if (AttachmentRules.SafeName(att.Name) is not { } name) return "error: the attachment has no usable file name";
+        var folder = Path.Combine(root, "Shamash", AttachmentRules.FolderName);
+        Directory.CreateDirectory(folder);
+        var target = AttachmentRules.FreePath(folder, name);
+        if (!PathGuard.IsUnderRoots(target, [root]) || !string.Equals(Path.GetDirectoryName(target), Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+            return "error: the attachment name does not lead to the Shamash folder";
+        src.Save(mail, index, target);
+        if (!File.Exists(target)) return "error: Outlook did not write the file";
+        return $"{PathGuard.RootName(root)}/Shamash/{AttachmentRules.FolderName}/{Path.GetFileName(target)}";
+    }
+}
+
+[SupportedOSPlatform("windows")]
+internal sealed class OutlookAttachments : IMailAttachments
+{
+    private const int OlMail = 43, OlByValue = 1;
+
+    private static T WithItem<T>((string EntryId, string StoreId) mail, Func<dynamic, T> f)
+    {
+        dynamic app = ComInterop.GetActive("Outlook.Application") ?? ComInterop.Create("Outlook.Application");
+        dynamic? ns = null, item = null;
+        try { ns = app.GetNamespace("MAPI"); item = ns.GetItemFromID(mail.EntryId, mail.StoreId); return f(item); }
+        finally { ComInterop.Release(item, ns, app); }
+    }
+
+    public IReadOnlyList<MailAttachment>? List((string EntryId, string StoreId) mail) => WithItem<IReadOnlyList<MailAttachment>?>(mail, item =>
+    {
+        if ((int)item.Class != OlMail) return null;
+        var list = new List<MailAttachment>();
+        dynamic atts = item.Attachments;
+        try
+        {
+            int n = atts.Count;
+            for (var i = 1; i <= n; i++)
+            {
+                dynamic a = atts.Item(i);
+                try { list.Add(new MailAttachment((string)a.FileName, (long)a.Size, (int)a.Type == OlByValue)); } finally { ComInterop.Release(a); }
+            }
+        }
+        finally { ComInterop.Release(atts); }
+        return list;
+    });
+
+    public void Save((string EntryId, string StoreId) mail, int index, string path) => WithItem<object?>(mail, item =>
+    {
+        dynamic atts = item.Attachments;
+        dynamic? a = null;
+        try { a = atts.Item(index); a.SaveAsFile(path); }
+        finally { ComInterop.Release(a, atts); }
+        return null;
+    });
+}
+
 /// <summary>Classic Outlook through COM (Outlook.Application, MAPI namespace). Windows only; needs Outlook installed, in his interactive session.</summary>
 public static class OutlookTools
 {
-    public static IReadOnlyList<IAgentTool> Create(MailIdMap? ids = null)
+    public static IReadOnlyList<IAgentTool> Create(MailIdMap? ids = null, IReadOnlyList<string>? roots = null, IMailAttachments? attachments = null)
     {
         ids ??= new MailIdMap();
         return
@@ -97,7 +257,7 @@ public static class OutlookTools
                     return OfficeCom.Guarded(() => OutlookSession.ListRecent(ids, account, max, unread));
                 }),
             new SortTool("read_mail",
-                "Reads one message by its id: sender, date, subject, plain text body (cut at 6000 characters) and the names of attachments.",
+                "Reads one message by its id: sender, date, subject, plain text body (cut at 6000 characters) and the numbered attachments with their sizes (save one with save_attachment).",
                 """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
                 input => WithItem(ids, input, id => OfficeCom.Guarded(() => OutlookSession.Read(id)))),
             new SortTool("draft_reply",
@@ -115,6 +275,7 @@ public static class OutlookTools
                 input => ids.IsDraft(ToolText.GetString(input, "id") ?? "")
                     ? WithItem(ids, input, id => OfficeCom.Guarded(() => OutlookSession.SendDraft(id)))
                     : "error: not a draft made by draft_reply"),
+            new SaveAttachmentTool(ids, roots ?? [], attachments),
         ];
     }
 
@@ -235,16 +396,16 @@ internal static class OutlookSession
         try
         {
             if ((int)item.Class != OlMail) return "error: not a mail message";
-            var names = new List<string>();
+            var list = new List<MailAttachment>();
             atts = item.Attachments;
             int n = atts.Count;
             for (var i = 1; i <= n; i++)
             {
                 dynamic a = atts.Item(i);
-                try { names.Add((string)a.FileName); } finally { ComInterop.Release(a); }
+                try { list.Add(new MailAttachment((string)a.FileName, (long)a.Size)); } finally { ComInterop.Release(a); }
             }
             DateTime when = item.ReceivedTime;
-            return $"from: {item.SenderName}\ndate: {when:yyyy-MM-dd HH:mm}\nsubject: {item.Subject}\nattachments: {(names.Count == 0 ? "none" : string.Join(", ", names))}\n\n{MailText.Body((string?)item.Body)}";
+            return $"from: {item.SenderName}\ndate: {when:yyyy-MM-dd HH:mm}\nsubject: {item.Subject}\nattachments: {AttachmentRules.Format(list)}\n\n{MailText.Body((string?)item.Body)}";
         }
         finally { ComInterop.Release(atts, item); }
     });
