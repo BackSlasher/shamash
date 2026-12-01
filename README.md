@@ -368,6 +368,7 @@ Status as of 2026-11-25 09:30, Pixel 7 Pro, Android 16 (API 36), debug build, de
 - [x] 8. Provisioning steps worked end to end on the second attempt; README updated with what was learned.
 - [x] 2026-11-25: after a reboot the lock task blocked the USB-debugging dialog, adb stayed `unauthorized` and a factory reset was needed. This is why the escape hatches exist (three-finger hold, safe boot allowed).
 - [x] Three-finger hold verified by the owner at 09:17 from inside the kiosk: lock task `LOCKED` → `NONE`, label shown, app stayed in front. (Once, the label also appeared at the top of the screen as well as the bottom; not reproduced.)
+- [ ] Long PC tool (link mode): with the PC sending `working` every 5 s, the phone keeps the orange "working" screen for 90 s of tool time and plays the reply; a turn over 5 minutes shows "זה לוקח יותר מדי זמן"; 60 s of silence from the PC still shows "אין חיבור". Unit-tested; not yet run on a device.
 - [x] Long sessions on the current build, silent room, driven by `adb shell input tap`: 30 s session had its periodic commit at 25.8 s, final commit answered in 188 ms, batch 7.6 s; the 120 s session auto-stopped at 120.0 s after four periodic commits, batch 3.4 s, stop-to-final 3.6 s. Both WAVs the right length, transcripts empty (silence).
 
 Also seen:
