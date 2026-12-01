@@ -29,6 +29,7 @@ class LinkMessagesTest {
 
     @Test fun unknownAndGarbageAreIgnored() {
         assertEquals(LinkMessage.Unknown, LinkMessages.parse("""{"type":"future_thing"}"""))
+        assertEquals(LinkMessage.Unknown, LinkMessages.parse("""{"type":"working","stage":"tool","name":"find_duplicates","ms":5000}"""))
         assertEquals(LinkMessage.Unknown, LinkMessages.parse("not json"))
         assertEquals(LinkMessage.Unknown, LinkMessages.parse("""[1,2]"""))
     }

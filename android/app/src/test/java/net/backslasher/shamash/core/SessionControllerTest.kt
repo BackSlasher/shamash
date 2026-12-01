@@ -102,7 +102,7 @@ class SessionControllerTest {
     ) : ReplyProvider {
         var cancelled = false
         var awaited = 0
-        override suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit) {
+        override suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit, onActivity: () -> Unit) {
             awaited++
             delay(replyDelayMs)
             failWith?.let { throw it }
@@ -112,6 +112,92 @@ class SessionControllerTest {
             delay(audioDelayMs)
         }
         override fun cancelReply() { cancelled = true }
+    }
+
+    /** Sends a message from the PC every [everyMs] for [totalMs] (keep-alives, or unknown types), then the reply. */
+    private class ChattyReplyProvider(
+        val everyMs: Long,
+        val totalMs: Long,
+        val thenReply: Boolean = true,
+    ) : ReplyProvider {
+        var cancelled = false
+        override suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit, onActivity: () -> Unit) {
+            var t = 0L
+            while (t < totalMs) {
+                delay(everyMs); t += everyMs
+                onActivity()
+            }
+            if (!thenReply) {
+                delay(1_000_000)
+            }
+            onReplyText("סיימתי")
+            onSpeakingStarted()
+            delay(200)
+        }
+        override fun cancelReply() { cancelled = true }
+    }
+
+    @Test
+    fun keepAlivesEvery5sFor90sKeepTheTurnAliveUntilTheReply() = runTest {
+        val rp = ChattyReplyProvider(everyMs = 5_000, totalMs = 90_000)
+        val e = env(replyProvider = rp)
+        listenAndStop(e)
+        advanceTimeBy(89_000); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertFalse(rp.cancelled)
+    }
+
+    @Test
+    fun sixtySecondsOfSilenceFailsWithNoNetwork() = runTest {
+        val rp = ChattyReplyProvider(everyMs = 5_000, totalMs = 20_000, thenReply = false)
+        val e = env(replyProvider = rp)
+        listenAndStop(e)
+        advanceTimeBy(20_000 + 59_000); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(ShamashState.ERROR, e.state)
+        assertEquals(ErrorKind.NO_NETWORK, e.controller.model.value.errorKind)
+        assertTrue(rp.cancelled)
+    }
+
+    @Test
+    fun keepAlivesForFiveMinutesFailWithTooLong() = runTest {
+        val rp = ChattyReplyProvider(everyMs = 5_000, totalMs = 1_000_000, thenReply = true)
+        val e = env(replyProvider = rp)
+        listenAndStop(e)
+        advanceTimeBy(290_000); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        advanceTimeBy(15_000); runCurrent()
+        assertEquals(ShamashState.ERROR, e.state)
+        assertEquals(ErrorKind.TOO_LONG, e.controller.model.value.errorKind)
+        assertTrue(rp.cancelled)
+    }
+
+    @Test
+    fun hardCapIsCountedFromTheEndOfRecording() = runTest {
+        val rp = ChattyReplyProvider(everyMs = 5_000, totalMs = 1_000_000)
+        val e = env(replyProvider = rp)
+        listenAndStop(e)
+        val stoppedAt = currentTime
+        advanceTimeBy(298_000); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        advanceTimeBy(3_000); runCurrent()
+        assertEquals(ErrorKind.TOO_LONG, e.controller.model.value.errorKind)
+        assertTrue(currentTime - stoppedAt < 302_000)
+    }
+
+    @Test
+    fun unknownMessagesAlsoResetTheIdleTimer() = runTest {
+        // Messages every 40 s (an unknown type is just a message): never 60 s of silence, so no failure at 100 s.
+        val rp = ChattyReplyProvider(everyMs = 40_000, totalMs = 120_000, thenReply = false)
+        val e = env(replyProvider = rp)
+        listenAndStop(e)
+        advanceTimeBy(110_000); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        advanceTimeBy(75_000); runCurrent() // last message at 120 s, 60 s of silence at 180 s
+        assertEquals(ErrorKind.NO_NETWORK, e.controller.model.value.errorKind)
     }
 
     private suspend fun TestScope.listenAndStop(e: Env) {
@@ -152,7 +238,7 @@ class SessionControllerTest {
     fun nextListeningClearsTranscriptAndReply() = runTest {
         val e = env(replyProvider = FakeReplyProvider())
         listenAndStop(e)
-        advanceTimeBy(2_500); runCurrent()
+        advanceTimeBy(3_000); runCurrent()
         assertEquals(ShamashState.IDLE, e.state)
         e.controller.onTap()
         assertEquals("", e.controller.model.value.transcript)
@@ -213,7 +299,7 @@ class SessionControllerTest {
     @Test
     fun replyTimeoutGoesToError() = runTest {
         val rp = FakeReplyProvider(replyDelayMs = 100_000)
-        val e = env(config = ShamashConfig(appVersion = "test", linkReplyTimeoutMs = 5_000), replyProvider = rp)
+        val e = env(config = ShamashConfig(appVersion = "test", linkIdleTimeoutMs = 5_000), replyProvider = rp)
         listenAndStop(e)
         advanceTimeBy(6_000); runCurrent()
         assertEquals(ShamashState.ERROR, e.state)
@@ -244,7 +330,7 @@ class SessionControllerTest {
         assertEquals(ShamashState.LISTENING, e.state)
         assertEquals(listOf("start"), e.cues.events)
         assertTrue(e.capture.chunks > 0)
-        advanceTimeBy(2_500); runCurrent()
+        advanceTimeBy(3_000); runCurrent()
         assertEquals("שלום מה שלומך", e.controller.model.value.transcript)
         assertFalse(e.controller.model.value.isFinal)
 
@@ -323,7 +409,7 @@ class SessionControllerTest {
         e.controller.onTap()
         advanceTimeBy(1_000); runCurrent()
         assertEquals(ShamashState.LISTENING, e.state)
-        advanceTimeBy(2_500); runCurrent() // past 3 s of listening
+        advanceTimeBy(3_000); runCurrent() // past 3 s of listening
         assertEquals(ShamashState.WORKING, e.state)
         assertEquals(listOf("start", "stop"), e.cues.events)
         assertFalse(e.capture.running)
