@@ -7,4 +7,7 @@ object DebugHooks {
 
     /** Opens the maintenance menu as the three-finger hold does; call on the main thread. */
     @Volatile var maintenance: (() -> Unit)? = null
+
+    /** Shows a fixed screen model (state name, transcript, reply) until the next tap; call on the main thread. */
+    @Volatile var show: ((String, String, String) -> Unit)? = null
 }

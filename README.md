@@ -354,6 +354,8 @@ Obtainium cannot install silently on a stock phone: without Shizuku or root it d
 
 Maps to brief section 7 "Done means".
 
+Debug-build screen preview (emulator): `adb shell am broadcast -a net.backslasher.shamash.SHOW -p net.backslasher.shamash --es state SPEAKING --es transcript "..." --es reply "..."` (state IDLE, LISTENING, WORKING or SPEAKING; stays until the next tap; no-op in release).
+
 Status as of 2026-11-25 09:30, Pixel 7 Pro, Android 16 (API 36), debug build, device owner set, phone on the owner's main Wi-Fi (after a factory reset and re-provisioning that morning):
 
 - [x] 1. After `adb reboot` the phone shows the Idle button with no user action. Verified 09:20: app in front, lock task `LOCKED`, awake, Wi-Fi joined, adb still authorised.

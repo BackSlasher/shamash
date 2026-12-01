@@ -39,6 +39,7 @@ import net.backslasher.shamash.core.ErrorKind
 import net.backslasher.shamash.core.ScreenModel
 import net.backslasher.shamash.core.ShamashState
 import net.backslasher.shamash.ui.ShamashScreen
+import net.backslasher.shamash.tts.PlaybackProgress
 
 /** Set by "Leave kiosk" in the maintenance menu; survives activity recreation, cleared when the process dies. */
 private var maintenanceUnlocked = false
@@ -48,6 +49,8 @@ class MainActivity : ComponentActivity() {
     private var micGranted by mutableStateOf(false)
     private var maintenance by mutableStateOf(false)
     private var menuOpen by mutableStateOf(false)
+    /** Debug-only SHOW broadcast preview; always null in release. */
+    private var debugModel by mutableStateOf<ScreenModel?>(null)
     // Application context and create/destroy lifetime: the screen-off broadcast arrives after the
     // activity has already been stopped, so a start/stop-scoped receiver never sees it.
     private val screenKeeper by lazy { ScreenKeeper(applicationContext) }
@@ -174,13 +177,22 @@ class MainActivity : ComponentActivity() {
         val controller = viewModel.controller
         DebugHooks.speak = controller::speak
         DebugHooks.maintenance = { viewModel.setNotice(null); menuOpen = true }
+        DebugHooks.show = { state, transcript, reply ->
+            PlaybackProgress.clear()
+            debugModel = ScreenModel(
+                runCatching { ShamashState.valueOf(state) }.getOrDefault(ShamashState.IDLE),
+                transcript, isFinal = true, reply = reply,
+            )
+        }
         val cues = AndroidCues(this)
         maintenance = maintenanceUnlocked
         setContent {
             BackHandler { } // absorb the back gesture
             val model by controller.model.collectAsStateWithLifecycle()
             val levelState = controller.level.collectAsStateWithLifecycle()
-            val shown = if (micGranted) {
+            val shown = if (debugModel != null) {
+                debugModel!!
+            } else if (micGranted) {
                 model
             } else {
                 ScreenModel(
@@ -201,7 +213,8 @@ class MainActivity : ComponentActivity() {
                     notCharging = charge as? ChargeState.NotCharging,
                     unpaired = unpaired,
                     onTap = {
-                        if (unpaired) {
+                        if (debugModel != null) debugModel = null
+                        else if (unpaired) {
                             // not paired: the button does nothing
                         } else if (micGranted) controller.onTap() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
                     },
@@ -223,6 +236,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         DebugHooks.speak = null
         DebugHooks.maintenance = null
+        DebugHooks.show = null
         screenKeeper.stop()
         super.onDestroy()
     }

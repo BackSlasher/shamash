@@ -43,6 +43,7 @@ class AudioTrackSink(private val sampleRate: Int) : PcmSink {
             .setBufferSizeInBytes(maxOf(min * 4, sampleRate)) // at least 0.5 s
             .build()
         track.play()
+        PlaybackProgress.begin { track.playbackHeadPosition.toLong() * 1000 / sampleRate }
     }
 
     override fun write(buf: ByteArray, off: Int, len: Int) {
@@ -55,6 +56,7 @@ class AudioTrackSink(private val sampleRate: Int) : PcmSink {
             left -= n
             writtenFrames += n / 2
         }
+        PlaybackProgress.onWritten(writtenFrames * 1000 / sampleRate)
     }
 
     override fun finish() {
@@ -66,6 +68,7 @@ class AudioTrackSink(private val sampleRate: Int) : PcmSink {
         while (!stopped && track.playbackHeadPosition.toLong() < writtenFrames && System.currentTimeMillis() < deadline) {
             Thread.sleep(20)
         }
+        PlaybackProgress.onFinished()
         try {
             track.stop()
         } catch (_: IllegalStateException) {

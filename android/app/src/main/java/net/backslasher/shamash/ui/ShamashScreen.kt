@@ -13,6 +13,14 @@ import net.backslasher.shamash.BuildConfig
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import net.backslasher.shamash.tts.PlaybackProgress
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -34,11 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.withTimeoutOrNull
@@ -91,16 +97,12 @@ fun ShamashScreen(
     val pulse: State<Float> = transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(1_200, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse",
     )
-    // Working sweep: slow rotation of the gradient axis.
-    val sweep: State<Float> = transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(5_000, easing = LinearEasing)), label = "sweep",
-    )
 
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .drawBehind { drawBackground(model.state, drift.value, pulse.value, sweep.value) }
+            .drawBehind { drawBackground(model.state, drift.value, pulse.value) }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val first = awaitFirstDown()
@@ -169,7 +171,7 @@ fun ShamashScreen(
                 )
               }
             } else {
-                HeardAndReply(model)
+                HeardAndReply(model, hint = model.state == ShamashState.LISTENING || model.state == ShamashState.WORKING)
             }
             if (unpaired) {
                 // nothing else: the button does nothing
@@ -206,21 +208,80 @@ private fun BoxScope.NotChargingBanner(state: ChargeState.NotCharging) {
     }
 }
 
-/** What he said (28 sp) and under it the reply (32 sp), top two thirds, scrolling when long. */
+private const val REPLY_MAX_SP = 32
+private const val TEXT_MIN_SP = 22
+private const val TRANSCRIPT_SP = 28
+private const val MS_PER_CHAR_ESTIMATE = 15L
+
+/** Text sizes (sp) chosen for the available height, and whether they still overflow. */
+private data class Sizes(val transcript: Int, val reply: Int, val overflow: Boolean)
+
+/**
+ * What he said (28 sp, down to 22 if the reply needs room) and under it the reply (32 sp down to 22 sp to fit).
+ * With a hint (listening, working) it occupies the top two thirds, otherwise the full screen. If the reply
+ * does not fit even at 22 sp the column scrolls, and while speaking it follows the playback from top to bottom.
+ */
 @Composable
-private fun BoxScope.HeardAndReply(model: ScreenModel) {
-    Column(
+private fun BoxScope.HeardAndReply(model: ScreenModel, hint: Boolean) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val dir = LocalLayoutDirection.current
+    val scroll = rememberScrollState()
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.66f)
-            .align(Alignment.TopCenter)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 32.dp, vertical = 48.dp),
-        horizontalAlignment = Alignment.Start, // right edge under RTL
+            .fillMaxHeight(if (hint) 0.66f else 1f)
+            .align(Alignment.TopCenter),
     ) {
-        if (model.transcript.isNotEmpty()) BasicText(model.transcript, modifier = Modifier.fillMaxWidth(), style = textStyle(28))
-        if (model.reply.isNotEmpty()) {
-            BasicText(model.reply, modifier = Modifier.fillMaxWidth().padding(top = 24.dp), style = textStyle(32))
+        val pad = with(density) { Offset(32.dp.toPx(), 48.dp.toPx()) }
+        val gap = with(density) { 24.dp.roundToPx() }
+        val innerW = (constraints.maxWidth - 2 * pad.x).toInt().coerceAtLeast(1)
+        val innerH = (constraints.maxHeight - 2 * pad.y).toInt()
+        val sizes = remember(model.transcript, model.reply, innerW, innerH, density.density, density.fontScale) {
+            fun height(text: String, sp: Int) =
+                if (text.isEmpty()) 0
+                else measurer.measure(text, textStyle(sp), constraints = Constraints(maxWidth = innerW), layoutDirection = dir).size.height
+            fun total(tr: Int, rp: Int) =
+                height(model.transcript, tr) + height(model.reply, rp) +
+                    (if (model.transcript.isNotEmpty() && model.reply.isNotEmpty()) gap else 0)
+            var found: Sizes? = null
+            if (model.reply.isEmpty()) {
+                found = if (total(TRANSCRIPT_SP, REPLY_MAX_SP) <= innerH) Sizes(TRANSCRIPT_SP, REPLY_MAX_SP, false) else null
+            } else {
+                search@ for (rp in REPLY_MAX_SP downTo TEXT_MIN_SP step 2) {
+                    for (tr in intArrayOf(TRANSCRIPT_SP, TEXT_MIN_SP)) {
+                        if (total(tr, rp) <= innerH) { found = Sizes(tr, rp, false); break@search }
+                    }
+                }
+            }
+            found ?: Sizes(if (model.reply.isEmpty()) TRANSCRIPT_SP else TEXT_MIN_SP, TEXT_MIN_SP, true)
+        }
+
+        if (sizes.overflow && model.state == ShamashState.SPEAKING) {
+            // Follow the spoken audio: top at the start, bottom at the end. Stays where it is afterwards.
+            LaunchedEffect(model.reply) {
+                scroll.scrollTo(0)
+                val startedAt = System.nanoTime()
+                val estimateMs = (model.reply.length * MS_PER_CHAR_ESTIMATE).coerceAtLeast(1)
+                while (true) {
+                    withFrameNanos { }
+                    val f = PlaybackProgress.fraction(estimateMs, (System.nanoTime() - startedAt) / 1_000_000)
+                    scroll.scrollTo((scroll.maxValue * f).toInt())
+                }
+            }
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .padding(horizontal = 32.dp, vertical = 48.dp),
+            horizontalAlignment = Alignment.Start, // right edge under RTL
+        ) {
+            if (model.transcript.isNotEmpty()) BasicText(model.transcript, modifier = Modifier.fillMaxWidth(), style = textStyle(sizes.transcript))
+            if (model.reply.isNotEmpty()) {
+                BasicText(model.reply, modifier = Modifier.fillMaxWidth().padding(top = 24.dp), style = textStyle(sizes.reply))
+            }
         }
     }
 }
@@ -278,7 +339,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackground(
     state: ShamashState,
     drift: Float,
     pulse: Float,
-    sweep: Float,
 ) {
     val w = size.width
     val h = size.height
@@ -297,17 +357,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackground(
             drawRect(Brush.radialGradient(listOf(inner, outer), Offset(w / 2, h / 2), reach * 0.8f))
         }
         ShamashState.WORKING -> {
-            // amber, gradient axis sweeping around the centre
-            val a = sweep * TWO_PI
-            val d = Offset(cos(a), sin(a)) * (reach / 2f)
-            val c = Offset(w / 2, h / 2)
-            drawRect(
-                Brush.linearGradient(
-                    listOf(Color(0xFF5E3700), Color(0xFFB36B00), Color(0xFF5E3700)),
-                    start = c - d, end = c + d, tileMode = TileMode.Mirror,
-                ),
-                size = Size(w, h),
-            )
+            // bright yellow <-> deep orange, pulsing like LISTENING so it is plainly "busy"
+            val inner = lerp(Color(0xFFFFD600), Color(0xFFFF8F00), pulse)
+            val outer = lerp(Color(0xFFB38F00), Color(0xFF7A3E00), pulse)
+            drawRect(Brush.radialGradient(listOf(inner, outer), Offset(w / 2, h / 2), reach * 0.8f))
         }
         ShamashState.SPEAKING ->
             drawRect(Brush.radialGradient(listOf(Color(0xFF2E9E4F), Color(0xFF0E4A22)), Offset(w / 2, h / 2), reach * 0.8f))
@@ -315,5 +368,3 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackground(
             drawRect(Brush.radialGradient(listOf(Color(0xFF555555), Color(0xFF242424)), Offset(w / 2, h / 2), reach * 0.8f))
     }
 }
-
-private operator fun Offset.times(f: Float) = Offset(x * f, y * f)
