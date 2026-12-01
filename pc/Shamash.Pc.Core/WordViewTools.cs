@@ -111,6 +111,9 @@ public sealed class WordViewTool : WordEditTool
 
     protected override string? Validate(JsonElement input) => WordViewLogic.Parse(input).Error;
 
+    public override string OnProtectedView(JsonElement input, IProtectedViewWindow window) =>
+        WordViewLogic.Parse(input).Action == "get" ? $"{ProtectedViewText.Banner(window)}; Word shows the file read-only" : ProtectedViewText.EditRefusal;
+
     [SupportedOSPlatform("windows")]
     protected override string Execute(JsonElement input, dynamic app, dynamic doc)
     {

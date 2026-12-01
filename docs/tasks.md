@@ -327,7 +327,7 @@ Confirmation needed: none.
 Seed data for the VM: a document open in Read Mode, another in Web Layout at 50% zoom.
 Done when: both return to Print Layout at 100% and the description names the view.
 
-### Word's Protected View                               status: backlog
+### Word's Protected View                               status: built (unit tests; VM pending)
 Ask: "כמה מילים יש במסמך?", "תקרא לי את המסמך" (on a file that came by mail or download)
 Also phrased as: "למה אתה לא רואה את המסמך?"
 What should happen: a .docx opened from an email attachment or a download opens in Protected View (yellow bar, "Enable Editing"). There `Application.ActiveDocument` throws and the document tools see nothing, so even a word count fails. Detect it (`Application.ProtectedViewWindows.Count > 0`, `ActiveProtectedViewWindow.Document` gives the path), and do two things: (a) answer read-only questions without leaving Protected View, by reading the file from disk (the existing .docx reader) or through `ActiveProtectedViewWindow.Document` where Word allows it (verify on the VM what that object exposes: text and statistics are believed readable, editing is not); (b) when he wants to edit, say that Word is protecting the file because it came from outside, and only on his word call `ActiveProtectedViewWindow.Edit()` (the same as the Enable Editing button). `describe_active_document` must say "פתוח בתצוגה מוגנת" so the model knows why its edits are refused. Seen on his PC on the first day (2026-12-01).

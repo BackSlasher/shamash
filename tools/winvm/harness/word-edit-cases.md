@@ -219,3 +219,28 @@ Direct cases, no model. Fresh seed copy each time; open it with `word-edit.ps1 -
 
 Unknown until run: whether `View.Type` reads 7 or 3 in Word 2016 Read Mode (the code accepts both through `ReadingLayout`), and whether `Zoom.Percentage` can be set while the window is in Web Layout.
 
+## Protected View (`word_enable_editing`, `read_active_document`, refusal of editing tools)
+
+Direct cases, no model. Fixture: copy the seed to `...\מאמרים\מכתב מבחוץ.docx`, write the stream, open it in Protected View:
+
+```
+tools/winvm/ssh.sh 'Set-Content -Path "$env:USERPROFILE\Documents\מאמרים\מכתב מבחוץ.docx" -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"'
+tools/winvm/ssh.sh 'powershell -NoProfile -ExecutionPolicy Bypass -File "\\host.lan\Data\harness\word-edit.ps1" -Path "$env:USERPROFILE\Documents\מאמרים\מכתב מבחוץ.docx" -Protected'
+```
+
+Expected output: `opened in protected view: ...; protected view windows: 1; documents: 0` (the documents count is one of the unknowns). The yellow bar must be visible (`tools/winvm/screenshot.sh`). `-Eval` sees `$pv` (ActiveProtectedViewWindow) and `$d` null.
+
+| # | tool | JSON | result starts with | state to check |
+| --- | --- | --- | --- | --- |
+| P1 | `describe_active_document` | `{}` | `protected view: C:\Users\shamash\Documents\מאמרים\מכתב מבחוץ.docx; document: מכתב מבחוץ.docx; words: ` and ends with the hint about `word_enable_editing`; never `error:` | bar still up; note whether the source says `(Word)` (then `Document.ComputeStatistics` works in Protected View) or `(counted from the file)` |
+| P2 | `read_active_document` | `{}` | `protected view: ...; words: N (...); text:` then the seed text (starts `מאמר על ירושלים` or its first paragraph) | bar still up; `-Eval "`$pv.Document.Content.Text.Length"` tells whether Word's own object is readable (record it in the README) |
+| P3 | `read_active_document` | `{"max_chars":200}` | same, text ends `[truncated, N chars total]` | none |
+| P4 | `word_view` | `{"action":"get"}` | `protected view: ` | none |
+| P5 | `set_track_changes`, `set_paragraph_spacing` (`{"scope":"paragraph","line_spacing":"double"}`), `insert_text_at_cursor` (`{"text":"x"}`), `add_footnote` (`{"text":"x"}`), `undo_last_edit`, `word_view` (`{"action":"print_layout"}`) | | exactly `error: document is in protected view; ask before enabling editing` (no COM error text, no `no document is open in Word`) | file hash unchanged, bar still up, no backup file created under `%LocalAppData%\Shamash\backups` |
+| P6 | `word_enable_editing` | `{}` | `editing enabled; protected view: off; document: מכתב מבחוץ.docx; path: ` | `-Eval "`$w.ProtectedViewWindows.Count"` is 0, `$d.Name` is the file, bar gone; `Get-Content -Stream Zone.Identifier` still `ZoneId=3` (we never strip it; Word may keep the stream until a save) |
+| P7 | `word_enable_editing` again | `{}` | `protected view: off; editing was already enabled; document: ` | none |
+| P8 | `describe_active_document`, then `set_track_changes` `{"on":true}` | `{}` | normal `document: ...; path: ...` and `track changes: was off, now on` | editing works after the button |
+| P9 | `word_enable_editing` / `read_active_document` with Word closed | `{}` | `error: no document is open in Word` | Word is NOT started |
+
+Unknown until run: everything listed under "Not verified" in `pc/README.md` ("Protected View"). If `ProtectedViewWindows.Count` is 1 but `Documents.Count` is 1 as well (the background document), P1 depends on `ActiveDocument` throwing while the Protected View window is in front; if it returns the other document instead, the tools act on that one and the Protected View window is not noticed. Close the document without saving afterwards.
+

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
@@ -259,22 +260,36 @@ public static class WordBackups
 [SupportedOSPlatform("windows")]
 internal static class ActiveWord
 {
-    /// <summary>Runs <paramref name="f"/>(app, ActiveDocument), or says there is no document.</summary>
-    public static string With(Func<dynamic, dynamic, string> f)
+    /// <summary>
+    /// Runs <paramref name="f"/>(app, ActiveDocument), or says there is no document. While the document in front is in Protected View
+    /// (ActiveDocument throws there) it runs <paramref name="onProtected"/> instead; the default is the refusal, so no editing tool reaches the COM exception.
+    /// </summary>
+    public static string With(Func<dynamic, dynamic, string> f, Func<IProtectedViewWindow, string>? onProtected = null)
     {
         dynamic? app = ComInterop.GetActive("Word.Application");
         if (app is null) return WordEditText.NoDocument;
         dynamic? docs = null, doc = null;
+        ComProtectedView? pv = null;
         try
         {
             docs = app.Documents;
-            if ((int)docs.Count == 0) return WordEditText.NoDocument;
+            pv = ComProtectedView.Active(app);
+            int count = docs.Count;
+            if (pv is not null)
+            {
+                // A Protected View window is open: it is in front when ActiveDocument has nothing to give.
+                if (count > 0) { try { doc = app.ActiveDocument; } catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { doc = null; } }
+                if (doc is null) return (onProtected ?? (w => ProtectedViewText.EditRefusal))(pv);
+                return f(app, doc);
+            }
+            if (count == 0) return WordEditText.NoDocument;
             doc = app.ActiveDocument;
             return f(app, doc);
         }
         finally
         {
             // One call per object and cast to object: a dynamic argument is bound at run time, and binding an RCW a tool released already (a document it found itself) throws.
+            pv?.Release();
             ComInterop.Release((object?)doc); ComInterop.Release((object?)docs); ComInterop.Release((object?)app);
         }
     }
@@ -334,6 +349,9 @@ public abstract class WordEditTool : IAgentTool
     [SupportedOSPlatform("windows")]
     protected abstract string Execute(JsonElement input, dynamic app, dynamic doc);
 
+    /// <summary>What the tool answers while the document in front is in Protected View. Editing tools keep this refusal; read-only tools and word_enable_editing override it.</summary>
+    public virtual string OnProtectedView(JsonElement input, IProtectedViewWindow window) => ProtectedViewText.EditRefusal;
+
     public Task<string> RunAsync(JsonElement input, CancellationToken ct) => Task.Run(() =>
     {
         if (Validate(input) is { } bad) return bad;
@@ -343,7 +361,8 @@ public abstract class WordEditTool : IAgentTool
 
     [SupportedOSPlatform("windows")]
     private string Attach(JsonElement input) => OfficeCom.Guarded(() => ActiveWord.With((app, doc) =>
-        OneUndoStep ? ActiveWord.InUndoRecord(app, "Shamash", (Func<string>)(() => Execute(input, app, doc))) : Execute(input, app, doc)));
+        OneUndoStep ? ActiveWord.InUndoRecord(app, "Shamash", (Func<string>)(() => Execute(input, app, doc))) : Execute(input, app, doc),
+        w => OnProtectedView(input, w)));
 }
 
 public sealed class DescribeActiveDocumentTool(Func<bool>? recoveryPane = null) : WordEditTool
@@ -351,8 +370,10 @@ public sealed class DescribeActiveDocumentTool(Func<bool>? recoveryPane = null) 
     public override string Name => "describe_active_document";
     public override string Description =>
         "Reads the document open in the running Word (never starts Word, changes nothing): name, path, saved, track changes, revisions, paragraphs, the paragraph under the cursor (first words) and the selected text. " +
-        "This is the 'here' that all editing tools act on. Use it for 'what is open now', 'where am I in the document'. When the window is not in Print Layout or not at 100% zoom the result ends with 'view: ...' and 'zoom: N%'.";
+        "This is the 'here' that all editing tools act on. Use it for 'what is open now', 'where am I in the document'. While the document is in Protected View it answers 'protected view: <path>' with the word count instead of an error. When the window is not in Print Layout or not at 100% zoom the result ends with 'view: ...' and 'zoom: N%'.";
     public override string InputSchema => """{"type":"object","properties":{}}""";
+
+    public override string OnProtectedView(JsonElement input, IProtectedViewWindow window) => ProtectedViewText.Describe(window, ProtectedViewText.ReadFromDisk);
 
     [SupportedOSPlatform("windows")]
     protected override string Execute(JsonElement input, dynamic app, dynamic doc)
@@ -612,6 +633,8 @@ public static class WordEditTools
     [
         new DescribeActiveDocumentTool(recoveryPane),
         new WordViewTool(),
+        new ReadActiveDocumentTool(),
+        new WordEnableEditingTool(),
         new UndoLastEditTool(),
         new RestoreBackupTool(roots),
         new SetTrackChangesTool(),
