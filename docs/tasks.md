@@ -316,7 +316,7 @@ Confirmation needed: none for .docx/.pdf/.txt; anything else is refused with a p
 Seed data for the VM: a mail with a .docx and a .pdf attached in the private PST fixture.
 Done when: the attachment's content is read aloud and the saved copy sits under Documents.
 
-### Change Word's view                                   status: backlog
+### Change Word's view                                   status: built (unit tests; VM pending)
 Ask: "תחזיר את וורד למצב רגיל", "המסמך נראה מוזר"
 Also phrased as: "וורד נראה אחרת", "איך חוזרים לעמוד הרגיל?"
 What should happen: he moved from Print Layout to Read Mode by accident (a stray click or the status-bar view buttons) and could not get back. A tool sets the active window's view (`ActiveWindow.View.Type = wdPrintView`, leaving Read Mode first with `ActiveWindow.View.ReadingLayout = False`), reports the current view, and optionally zoom (`View.Zoom.Percentage`). `describe_active_document` should mention the view when it is not Print Layout so the model notices without being asked.

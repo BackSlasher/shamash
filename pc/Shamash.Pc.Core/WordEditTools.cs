@@ -351,7 +351,7 @@ public sealed class DescribeActiveDocumentTool(Func<bool>? recoveryPane = null) 
     public override string Name => "describe_active_document";
     public override string Description =>
         "Reads the document open in the running Word (never starts Word, changes nothing): name, path, saved, track changes, revisions, paragraphs, the paragraph under the cursor (first words) and the selected text. " +
-        "This is the 'here' that all editing tools act on. Use it for 'what is open now', 'where am I in the document'.";
+        "This is the 'here' that all editing tools act on. Use it for 'what is open now', 'where am I in the document'. When the window is not in Print Layout or not at 100% zoom the result ends with 'view: ...' and 'zoom: N%'.";
     public override string InputSchema => """{"type":"object","properties":{}}""";
 
     [SupportedOSPlatform("windows")]
@@ -378,9 +378,21 @@ public sealed class DescribeActiveDocumentTool(Func<bool>? recoveryPane = null) 
             catch (Exception e) when (e is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { readOnly = true; }
             var facts = new DocFacts((string)doc.Name, (string)doc.FullName, (bool)doc.Saved, track, (int)revs.Count, total,
                 ActiveWord.ParagraphAt(doc, start), (string)pr.Text, selected, (int)notes.Count);
-            return WordEditText.Describe(facts) + (readOnly ? "; read-only document, track changes not readable" : "") + WordRecovery.Note(recoveryPane);
+            return WordEditText.Describe(facts) + (readOnly ? "; read-only document, track changes not readable" : "") + ViewNote(app) + WordRecovery.Note(recoveryPane);
         }
         finally { ComInterop.Release(sr, notes, revs, pr, p, paras, sel); }
+    }
+
+    /// <summary>"; view: Read Mode; zoom: 50%" when the window is not in Print Layout at 100%, so the model notices without being asked. Never fails the description.</summary>
+    [SupportedOSPlatform("windows")]
+    private static string ViewNote(dynamic app)
+    {
+        try
+        {
+            var s = ComViewWindow.With(app, (Func<IWordViewWindow, string>)WordViewLogic.DescribeSuffix);
+            return s.Length == 0 ? "" : "; " + s;
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { return ""; }
     }
 }
 
@@ -599,6 +611,7 @@ public static class WordEditTools
     public static IEnumerable<IAgentTool> Create(IReadOnlyList<string> roots, Func<bool>? recoveryPane = null) =>
     [
         new DescribeActiveDocumentTool(recoveryPane),
+        new WordViewTool(),
         new UndoLastEditTool(),
         new RestoreBackupTool(roots),
         new SetTrackChangesTool(),

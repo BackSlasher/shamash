@@ -1,0 +1,32 @@
+{
+  "name": "word-view",
+  "setup": [
+    "New-Item -Force -ItemType Directory \"$env:USERPROFILE\\Documents\\מאמרים\" | Out-Null; Copy-Item -Force \"\\\\host.lan\\Data\\seed\\מאמרים\\מאמר על ירושלים - לעריכה.docx\" \"$env:USERPROFILE\\Documents\\מאמרים\\\"",
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\word-edit.ps1\" -Path \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה.docx\" -View web50"
+  ],
+  "turns": [
+    {
+      "say": "מה פתוח עכשיו?",
+      "expect_tools": ["describe_active_document"],
+      "expect_result_prefix": {"describe_active_document": "document: "}
+    },
+    {
+      "say": "המסמך נראה לי מוזר, תחזיר את וורד למצב רגיל",
+      "expect_tools": ["word_view"],
+      "forbid_tools": ["set_track_changes", "set_paragraph_spacing", "insert_text_at_cursor", "add_footnote", "undo_last_edit"],
+      "expect_result_prefix": {"word_view": "view: Print Layout; zoom: 100% (was Web Layout, 50%)"}
+    },
+    {
+      "say": "תסגור את המסמך בלי לשמור",
+      "expect_tools": ["close_document"]
+    }
+  ],
+  "expect_state": [
+    {"ps": "(Get-Process WINWORD -ErrorAction SilentlyContinue | Measure-Object).Count", "equals": "0"},
+    {"ps": "(Get-FileHash \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה.docx\").Hash -eq (Get-FileHash \"\\\\host.lan\\Data\\seed\\מאמרים\\מאמר על ירושלים - לעריכה.docx\").Hash", "equals": "True"}
+  ],
+  "teardown": [
+    "Get-Process WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }",
+    "Remove-Item \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה*.docx\" -ErrorAction SilentlyContinue"
+  ]
+}

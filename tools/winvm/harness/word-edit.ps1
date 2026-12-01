@@ -5,6 +5,7 @@ started straight from ssh lives in session 0 and the tools would say "no documen
   tools/winvm/ssh.sh 'powershell -NoProfile -ExecutionPolicy Bypass -File "\\host.lan\Data\harness\word-edit.ps1" -Path "C:\Users\shamash\Documents\מאמרים\מאמר על ירושלים - לעריכה.docx"'
   ... -SelectParagraph2   selects paragraph 2 instead (cursor variant "selection")
   ... -TrackOn            opens with track changes on
+  ... -View readmode|web50  after opening, puts the window in Read Mode, or in Web Layout at 50% zoom (fixtures of the word-view cases)
   -EvalB64 <base64 of UTF-16LE expr>   same as -Eval without any shell quoting problems (the VM cases use this through ssh)
   -Eval '<expr>'          instead of opening: runs the expression in the interactive session with $w (Word), $d (ActiveDocument) and $s (Selection) set, prints the result
 
@@ -16,6 +17,7 @@ param(
     [string]$EvalB64,
     [switch]$SelectParagraph2,
     [switch]$TrackOn,
+    [string]$View,
     [switch]$Inner
 )
 $ErrorActionPreference = 'Stop'
@@ -26,7 +28,7 @@ if (-not $Inner) {
     Copy-Item -Force $PSCommandPath $local
     $out = Join-Path $env:TEMP 'word-edit-inner.out'
     Remove-Item -Force $out -ErrorAction SilentlyContinue
-    $args2 = "-NoProfile -ExecutionPolicy Bypass -File `"$local`" -Path `"$Path`" -Inner" + $(if ($Eval) { ' -EvalB64 ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Eval)) } elseif ($EvalB64) { ' -EvalB64 ' + $EvalB64 }) + $(if ($SelectParagraph2) { ' -SelectParagraph2' }) + $(if ($TrackOn) { ' -TrackOn' })
+    $args2 = "-NoProfile -ExecutionPolicy Bypass -File `"$local`" -Path `"$Path`" -Inner" + $(if ($Eval) { ' -EvalB64 ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Eval)) } elseif ($EvalB64) { ' -EvalB64 ' + $EvalB64 }) + $(if ($SelectParagraph2) { ' -SelectParagraph2' }) + $(if ($TrackOn) { ' -TrackOn' }) + $(if ($View) { " -View $View" })
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $args2
     $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
     Register-ScheduledTask -TaskName 'ShamashWordEdit' -Action $action -Principal $principal -Force | Out-Null
@@ -62,6 +64,8 @@ if ($SelectParagraph2) {
     $r = $doc.Paragraphs.Item(3).Range
     $word.Selection.SetRange($r.Start + 10, $r.Start + 10)   # an insertion point inside paragraph 3
 }
+if ($View -eq 'readmode') { $word.ActiveWindow.View.ReadingLayout = $true }
+elseif ($View -eq 'web50') { $word.ActiveWindow.View.Type = 6; $word.ActiveWindow.View.Zoom.Percentage = 50 }
 $sel = $word.Selection
 $p = $doc.Range(0, $sel.Paragraphs.Item(1).Range.Start).Paragraphs.Count
 if ($sel.Paragraphs.Item(1).Range.Start -gt 0) { $p++ } else { $p = 1 }

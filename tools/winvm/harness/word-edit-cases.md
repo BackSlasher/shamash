@@ -202,3 +202,20 @@ Rerun 2026-11-28 on build e0fe8c8a (three crashes): C1, C2 and C3 pass (`describ
 Rerun on e2fb7083: C3 and C4 pass, C5b FAILED. A crash with recA and recB open gave four pane entries; `check` said `recovery pane: shown; autosaved files: 2`, then `close` returned `error: the recovery pane is still shown or unconfirmed (the pane was still shown after clicking Close; CommandBars: ArgumentException; Word's window cannot be read now ...nothing was pressed)` with Word's question on screen. Cause: the question window ("Microsoft Word") times out in UI Automation (`uia: describe failed`, `UIA Timeout`), so the Yes/OK answer is never found. Nothing was deleted; I chose Yes with `press_key` (tab, tab, up, enter) and the `.asd` files stayed. Restarting Word showed the Start screen offer again; `click_control` then `open` gave `opened the autosaved file "AutoRecovery save of recA.asd" ... read-only document`; Word was quit with `Quit(0)`. Cleanup: both `.asd` files, the autosave subfolder and the seed copies deleted, SaveInterval 10.
 
 Rerun (keyboard answer) 2026-11-28, 0.1.25 with Alt+Y/Enter: C5b passes. recA/recB open, SaveInterval 1, one crash; `check`: `recovery pane: shown; autosaved files: 2`; `close`: `recovery pane closed (UI Automation; Word asked whether to keep the recovered files; answered Yes (keyboard: Alt+Y, Enter)); verified: not shown; autosaved files left untouched: 2`; the screenshot afterwards shows an empty Document1 with no question and no pane, both `.asd` files still there. After `Quit(0)` and a restart the Start screen offer returned; `click_control`, `check` and `open` passed (read-only `AutoRecovery save of recA.asd`). Cleanup: `.asd` files, autosave subfolder, seed copies and the test task deleted, SaveInterval 10, Word quit.
+
+## Word view (`word_view`)
+
+Direct cases, no model. Fresh seed copy each time; open it with `word-edit.ps1 -Path <doc> -View readmode` (W1, W2) or `-View web50` (W3) or without `-View` (W4).
+
+| # | tool | JSON | result starts with | Word state to check |
+| --- | --- | --- | --- | --- |
+| W1 | `describe_active_document` (Read Mode) | `{}` | contains `; view: Read Mode` and no `zoom:` | `-Eval "`$w.ActiveWindow.View.ReadingLayout"` is True |
+| W2 | `word_view` (Read Mode) | `{"action":"print_layout"}` | `view: Print Layout; zoom: 100% (was Read Mode, 100%); document: מאמר על ירושלים - לעריכה.docx; the document was not changed` | `View.ReadingLayout` False, `View.Type` 3, `$d.Saved` still True, no `undo` text, file hash unchanged |
+| W3 | `word_view` (Web Layout at 50%) | `{"action":"print_layout"}` | `view: Print Layout; zoom: 100% (was Web Layout, 50%)` | `View.Type` 3, `View.Zoom.Percentage` 100; `describe_active_document` afterwards has no `view:` or `zoom:` |
+| W3b | `word_view` | `{"action":"print_layout","zoom":150}` | `view: Print Layout; zoom: 150%` | `Zoom.Percentage` 150; `describe_active_document` ends with `; zoom: 150%` (before any recovery note) |
+| W4 | `word_view` (normal open) | `{"action":"get"}` | `view: Print Layout; zoom: 100%; document: ` | nothing changes |
+| W5 | `word_view` | `{"action":"print_layout","zoom":500}` | `error: zoom must be a whole number from 50 to 200` | nothing changes |
+| W6 | `word_view` with Word closed | `{"action":"get"}` | `error: no document is open in Word` | Word is NOT started |
+
+Unknown until run: whether `View.Type` reads 7 or 3 in Word 2016 Read Mode (the code accepts both through `ReadingLayout`), and whether `Zoom.Percentage` can be set while the window is in Web Layout.
+
