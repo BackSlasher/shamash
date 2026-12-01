@@ -13,8 +13,8 @@ public interface IProgramHost
     /// <summary>The focus step that worked, or null when Windows would not let the window take the foreground.</summary>
     string? BringToFront(nint hwnd);
     bool IsRunning(string processName);
-    /// <summary>Starts the program (Win32Exception when it is not installed).</summary>
-    void Start(string exe, string? arguments);
+    /// <summary>Starts the program in <paramref name="workingDirectory"/> (Win32Exception when it is not installed).</summary>
+    void Start(string exe, string? arguments, string workingDirectory);
     void Sleep(int ms);
 }
 
@@ -26,8 +26,8 @@ public sealed class WindowsProgramHost : IProgramHost
     public string ClassName(nint hwnd) => WindowNative.ClassName(hwnd);
     public string? BringToFront(nint hwnd) => WindowNative.BringToFront(hwnd);
     public bool IsRunning(string processName) => Process.GetProcessesByName(processName).Length > 0;
-    public void Start(string exe, string? arguments) =>
-        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Arguments = arguments ?? "" });
+    public void Start(string exe, string? arguments, string workingDirectory) =>
+        ChildProcess.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Arguments = arguments ?? "", WorkingDirectory = workingDirectory });
     public void Sleep(int ms) => Thread.Sleep(ms);
 }
 
@@ -96,7 +96,8 @@ public sealed class OpenProgramTool(IReadOnlyList<string> roots, IProgramHost? h
                 : "error: window found but Windows would not let it take the foreground";
 
         // Outlook is single-instance: launching outlook.exe while it runs (windowless, e.g. in the tray) hands over to that instance.
-        try { h.Start(spec.Exe, folder is null ? null : $"\"{folder}\""); }
+        // The child must not inherit our working directory (the install folder), or the installer/updater cannot rename it later.
+        try { h.Start(spec.Exe, folder is null ? null : $"\"{folder}\"", folder ?? ChildProcess.DefaultWorkingDirectory); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException)
         { return $"error: could not start {spec.Key}: {e.Message}"; }
 

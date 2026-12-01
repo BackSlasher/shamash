@@ -59,7 +59,7 @@ public sealed class OrganizeStore(string journalPath, Action<string>? openFile =
     private static void DefaultOpen(string path)
     {
         if (!OperatingSystem.IsWindows()) return;
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        ChildProcess.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
     }
 
     public static IReadOnlyList<IAgentTool> CreateTools(IReadOnlyList<string> roots, OrganizeStore? store = null, int maxFiles = ShamashSettings.DefaultMaxOrganizeFiles)

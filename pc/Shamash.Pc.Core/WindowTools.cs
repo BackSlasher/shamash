@@ -327,7 +327,7 @@ public sealed class ShowInExplorerTool(IReadOnlyList<string> roots) : WindowTool
     [SupportedOSPlatform("windows")]
     protected override string RunWindows(string full)
     {
-        Process.Start(new ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{full}\"" });
+        ChildProcess.Start(new ProcessStartInfo("explorer.exe") { Arguments = $"/select,\"{full}\"" });
         return $"opened folder {Path.GetFileName(Path.GetDirectoryName(full))} with the file selected";
     }
 }
@@ -341,7 +341,7 @@ public sealed class OpenFileTool(IReadOnlyList<string> roots, IOpenDocuments? do
     protected override string RunWindows(string full)
     {
         if (Lookup(full).Match is DocMatch.Exact or DocMatch.Title) return "already open, " + Focus(full);
-        try { Process.Start(new ProcessStartInfo(full) { UseShellExecute = true }); }
+        try { ChildProcess.Start(new ProcessStartInfo(full) { UseShellExecute = true }); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return $"error: could not open: {e.Message}"; }
         return $"opened {Path.GetFileName(full)} with the default app";
     }

@@ -41,6 +41,8 @@ rm -f "$vm_dir/shared/config.json"
 
 echo "install"
 cp "$setup" "$vm_dir/shared/Setup.exe"
+# Office processes the service started may hold the install folder as their working directory (older builds) and block the installer's rename.
+"$ssh" 'Get-Process OUTLOOK,WINWORD,EXCEL -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; "office stopped"' | tail -1
 "$ssh" 'Copy-Item \\host.lan\Data\Setup.exe C:\Users\shamash\Setup.exe -Force; Start-Process C:\Users\shamash\Setup.exe -ArgumentList "--silent" -Wait; "installed"' | tail -1
 rm -f "$vm_dir/shared/Setup.exe"
 

@@ -27,7 +27,8 @@ public class OpenProgramTests
         public string ClassName(nint hwnd) => Classes.GetValueOrDefault(hwnd, "");
         public string? BringToFront(nint hwnd) { Fronted.Add(hwnd); return FrontWorks ? "SetForegroundWindow" : null; }
         public bool IsRunning(string processName) => Running;
-        public void Start(string exe, string? arguments) { if (StartFails is not null) throw StartFails; Started.Add((exe, arguments)); }
+        public List<string> StartedIn = [];
+        public void Start(string exe, string? arguments, string workingDirectory) { if (StartFails is not null) throw StartFails; Started.Add((exe, arguments)); StartedIn.Add(workingDirectory); }
         public void Sleep(int ms)
         {
             Sleeps++;
@@ -75,6 +76,16 @@ public class OpenProgramTests
         Assert.Equal("opened \"Inbox - Outlook\"", await Run(h, new { program = "outlook" }));
         Assert.Equal([("outlook.exe", (string?)null)], h.Started);
         Assert.Contains((nint)9, h.Fronted);
+    }
+
+    [Fact]
+    public async Task StartedProgram_NeverInheritsOurWorkingDirectory()
+    {
+        // A child sitting in the install folder blocks the installer and updater from renaming it (VM, 2026-12-01).
+        var h = new FakeHost();
+        await Run(h, new { program = "outlook" });
+        Assert.Equal([ChildProcess.DefaultWorkingDirectory], h.StartedIn);
+        Assert.False(string.IsNullOrEmpty(ChildProcess.DefaultWorkingDirectory));
     }
 
     [Fact]
