@@ -348,7 +348,7 @@ Confirmation needed: none.
 Seed data for the VM: a folder with 150 PDFs of 1-3 MB (generated) plus the existing dedup seed.
 Done when: the scenario's turn with that folder completes with a reply and the phone test (emulator, `tools/pclink`) shows no timeout at 90 s of tool time; the plan file is in front.
 
-### Rotate a picture in Word                             status: built (unit-tested; VM scenario pending)
+### Rotate a picture in Word                             status: tested-vm (0.1.30: `rotate_picture`; the `word-rotate-picture` scenario and direct cases 17f-17l pass on the VM: an inline picture converts to a floating one with wrap "in front of text", size and anchor kept, undo walks back to inline)
 Built 2026-12-01: `rotate_picture` in `WordPictureTools.cs` (rotation is added to the shape's current one and kept within 0 to 360; an inline picture is converted with `ConvertToShape()` inside the same undo record and the result adds `; wrap changed to <actual wrap>`). Unit tests cover only the static parts (degrees, rotation arithmetic, wording, registration, prompt) because the COM side has no fake seam; still to verify on the VM: cases 17f to 17l and the `word-rotate-picture` scenario, in particular that the converted shape keeps its position and size and the wrap Word gives it.
 Ask: "בוורד יש תמונה. אתה יכול לסובב אותה?" (his PC, 2026-12-01)
 Also phrased as: "תסובב את התמונה", "התמונה הפוכה"
@@ -360,7 +360,7 @@ Confirmation needed: none.
 Seed data for the VM: the `word-picture` seed with one inserted picture.
 Done when: the picture is rotated, `undo_last_edit` restores it, the scenario passes.
 
-### Reading what is on the screen on the first ask       status: built (prompt; VM scenario pending)
+### Reading what is on the screen on the first ask       status: tested-vm (0.1.30: prompt rule; the `screen-read-first` scenario passes with the new seed picture `שלט בכניסה.png`, which carries Hebrew text; the first version of the scenario used a text-less picture and the model filed a missing feature after looking, so the prompt also says "no text" is an answer, not a missing feature)
 Ask: "אתה יכול להגיד לי מה הטקסט שנמצא בתמונה?" (his PC, 2026-12-01: the first ask was logged as a missing feature; the second, which named the business card on screen, used `look_at_screen` and read the address correctly)
 What should happen: when he asks what is written in a picture, on the screen, in a window or "here", the model calls `look_at_screen` first and only reports a missing feature if the screenshot does not show it. System-prompt sentence plus a scenario with a picture open in the Photos app or in Word.
 Must never: answer from memory about what a picture shows.
