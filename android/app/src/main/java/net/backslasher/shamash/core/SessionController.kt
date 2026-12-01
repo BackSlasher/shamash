@@ -390,6 +390,8 @@ class SessionController(
         setModel(ShamashState.WORKING, transcript, isFinal = true)
         try {
             var lastActivityMs = clock.elapsedMs()
+            // Once audio starts the link is proven alive; only local playback is left, so no idle deadline.
+            var speaking = false
             coroutineScope {
                 // Idle timer: reset by every message from the PC (working keep-alives included).
                 // Hard cap: counted from the end of recording, never reset.
@@ -397,8 +399,12 @@ class SessionController(
                     while (true) {
                         val now = clock.elapsedMs()
                         val capLeft = turnStartMs + config.linkTurnHardCapMs - now
-                        val idleLeft = lastActivityMs + config.linkIdleTimeoutMs - now
                         if (capLeft <= 0) throw ReplyTooLongException()
+                        if (speaking) {
+                            delay(capLeft)
+                            continue
+                        }
+                        val idleLeft = lastActivityMs + config.linkIdleTimeoutMs - now
                         if (idleLeft <= 0) throw ReplyIdleException()
                         delay(minOf(capLeft, idleLeft))
                     }
@@ -411,6 +417,7 @@ class SessionController(
                         }
                     },
                     onSpeakingStarted = {
+                        speaking = true
                         if (replyInFlight) _model.update { it.copy(state = ShamashState.SPEAKING) }
                     },
                     onActivity = { lastActivityMs = clock.elapsedMs() },

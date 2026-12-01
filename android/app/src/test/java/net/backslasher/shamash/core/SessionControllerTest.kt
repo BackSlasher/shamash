@@ -200,6 +200,22 @@ class SessionControllerTest {
         assertEquals(ErrorKind.NO_NETWORK, e.controller.model.value.errorKind)
     }
 
+    @Test
+    fun longPlaybackAfterAudioStartedIsNotAnIdleTimeout() = runTest {
+        // Audio starts, then nothing from the PC while playback goes on for 120 s.
+        val rp = FakeReplyProvider(replyDelayMs = 1_000, audioDelayMs = 120_000)
+        val e = env(replyProvider = rp)
+        listenAndStop(e)
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(ShamashState.SPEAKING, e.state)
+        advanceTimeBy(100_000); runCurrent()
+        assertEquals(ShamashState.SPEAKING, e.state)
+        advanceTimeBy(30_000); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertEquals(ErrorKind.NONE, e.controller.model.value.errorKind)
+        assertFalse(rp.cancelled)
+    }
+
     private suspend fun TestScope.listenAndStop(e: Env) {
         e.controller.onTap()
         advanceTimeBy(1_500); runCurrent()
