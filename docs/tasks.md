@@ -338,6 +338,33 @@ Confirmation needed: before Enable Editing.
 Seed data for the VM: a .docx with the Zone.Identifier stream set (download it inside the VM or write the stream), opened in Word.
 Done when: the word count and a read-aloud work while the yellow bar is still up, and "כן, תאפשר עריכה" removes the bar.
 
+### Long tools must not drop the phone                  status: backlog
+Ask: "יש לי תיקייה פתוחה שנקראת X, תעשה תוכנית כדי לסדר אותה" (seen on his PC 2026-12-01 11:57: the first-day "סלט למיון וסידור" turn)
+What happened: `find_duplicates` on a 172-file books folder took 56 s (the near-duplicate pass reads the full text of every .pdf/.docx/.txt), the phone's reply timeout is 60 s (`linkReplyTimeoutMs`), so the phone gave up with "אין חיבור" (a timeout is classed as no network) and the PC logged `turn: cancelled at llm`. The plan file had already been written and opened in Notepad behind Word, and the reply that would have explained it never came.
+What should happen: (a) the PC sends a keep-alive while a tool or the model is still running, `{"type":"working","stage":"tool"|"llm","name":"<tool>","ms":N}` every 5 s (docs/link-protocol.md), and the phone resets its reply timer on every message from the PC, keeps the "רגע..." screen, and only fails after a hard cap of 5 minutes with its own message ("זה לוקח יותר מדי זמן"); (b) `find_duplicates` gets a time budget: the near-duplicate pass reads at most the first 20,000 characters of each file, skips PDFs over 5 MB, and stops after 20 s, saying in the result `near-duplicate check: partial (time budget)`; exact duplicates (size + hash) are always complete; (c) a tool that overruns the budget is still reported, never silently cut; (d) the plan file that `find_duplicates` opens must be brought to the front with the same focus workaround as `focus_document` (today it opens behind the active window), and the result line says so.
+Must never: fail the turn on the phone while the PC is still working and the socket is alive; skip exact duplicates.
+Spoken result: unchanged; the phone simply waits.
+Confirmation needed: none.
+Seed data for the VM: a folder with 150 PDFs of 1-3 MB (generated) plus the existing dedup seed.
+Done when: the scenario's turn with that folder completes with a reply and the phone test (emulator, `tools/pclink`) shows no timeout at 90 s of tool time; the plan file is in front.
+
+### Rotate a picture in Word                             status: backlog
+Ask: "בוורד יש תמונה. אתה יכול לסובב אותה?" (his PC, 2026-12-01)
+Also phrased as: "תסובב את התמונה", "התמונה הפוכה"
+What should happen: `rotate_picture` with `degrees` (90, -90, 180, or any number) on the selected picture, else the last inserted one (the same resolution rule as `set_picture_wrap`): `Shape.Rotation` / `InlineShape` converted to a shape if needed (verify on the VM whether inline shapes rotate in Word 2016; `InlineShape.ConvertToShape()` is the fallback and changes the wrap, which the result must say). One undo step. The model reads back "סובבתי את התמונה ב-90 מעלות" and that it can be undone.
+Touches: the picture only.
+Must never: move or resize the picture; rotate when no picture is selected or remembered (ask instead).
+Spoken result: "סובבתי את התמונה ב-90 מעלות, אפשר לבטל".
+Confirmation needed: none.
+Seed data for the VM: the `word-picture` seed with one inserted picture.
+Done when: the picture is rotated, `undo_last_edit` restores it, the scenario passes.
+
+### Reading what is on the screen on the first ask       status: backlog
+Ask: "אתה יכול להגיד לי מה הטקסט שנמצא בתמונה?" (his PC, 2026-12-01: the first ask was logged as a missing feature; the second, which named the business card on screen, used `look_at_screen` and read the address correctly)
+What should happen: when he asks what is written in a picture, on the screen, in a window or "here", the model calls `look_at_screen` first and only reports a missing feature if the screenshot does not show it. System-prompt sentence plus a scenario with a picture open in the Photos app or in Word.
+Must never: answer from memory about what a picture shows.
+Done when: the first ask of the day's wording calls `look_at_screen`.
+
 ### Phone feedback and test tooling
 
 ### Phone: show what is happening                       status: in use (0.1.28: owner's first-day feedback applied: the reply fills the screen and shrinks to fit instead of being cut at the two-thirds line, auto-scrolls with the audio when still too long; "working" is a yellow/orange pulse instead of the subtle amber sweep)
