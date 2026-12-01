@@ -177,6 +177,7 @@ class MainActivity : ComponentActivity() {
         val controller = viewModel.controller
         DebugHooks.speak = controller::speak
         DebugHooks.maintenance = { viewModel.setNotice(null); menuOpen = true }
+        DebugHooks.textTurn = controller::startTextTurn
         DebugHooks.show = { state, transcript, reply ->
             PlaybackProgress.clear()
             debugModel = ScreenModel(
@@ -236,6 +237,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         DebugHooks.speak = null
         DebugHooks.maintenance = null
+        DebugHooks.textTurn = null
         DebugHooks.show = null
         screenKeeper.stop()
         super.onDestroy()

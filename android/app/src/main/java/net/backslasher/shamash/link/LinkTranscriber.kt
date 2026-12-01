@@ -38,6 +38,12 @@ interface ReplyProvider {
     /** Waits for the assistant reply and plays its audio. Calls [onActivity] for every message or audio frame from the PC (the caller's idle timer), [onReplyText] when the text arrives and [onSpeakingStarted] at the first audio frame; returns when playback is done. Throws on error. */
     suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit, onActivity: () -> Unit = {})
 
+    /**
+     * Debug aid: opens the link and sends a text turn (hello carrying [text], then `end`) with no
+     * audio, so [awaitReply] can follow at once. Needs allowTextTurns on the PC.
+     */
+    suspend fun openTextTurn(text: String): Unit = throw UnsupportedOperationException("text turns not supported")
+
     /** Tap while thinking/speaking: send cancel, stop audio, close. */
     fun cancelReply()
 }
@@ -109,7 +115,13 @@ class LinkTranscriber(
     /** The PC's reply text of the current turn, set the moment it arrives. */
     val replyText: StateFlow<String> = _replyText.asStateFlow()
 
-    override suspend fun openStream(): StreamingSession {
+    override suspend fun openStream(): StreamingSession = open(null)
+
+    override suspend fun openTextTurn(text: String) {
+        open(text).finish() // sends `end`; the PC needs no audio
+    }
+
+    private suspend fun open(text: String?): StreamingSession {
         _heard.value = ""
         _replyText.value = ""
         val target = endpoint()
@@ -129,7 +141,7 @@ class LinkTranscriber(
             if (left <= 0) break
             Log.i(TAG, "link: connecting $url (${describeTls(target.tls)})")
             try {
-                return connect(http, url, target.token, minOf(addressTimeoutMs, left))
+                return connect(http, url, target.token, minOf(addressTimeoutMs, left), text)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -147,7 +159,7 @@ class LinkTranscriber(
         else -> "platform trust"
     }
 
-    private suspend fun connect(http: OkHttpClient, url: String, token: String, timeoutMs: Long): StreamingSession {
+    private suspend fun connect(http: OkHttpClient, url: String, token: String, timeoutMs: Long, text: String? = null): StreamingSession {
         val events = Channel<Event>(Channel.UNLIMITED)
         val opened = CompletableDeferred<Unit>()
         val listener = object : WebSocketListener() {
@@ -194,7 +206,7 @@ class LinkTranscriber(
             t.closeSocket()
             throw e
         }
-        if (!ws.send(LinkMessages.hello(device, config.sampleRate, battery(), token))) {
+        if (!ws.send(LinkMessages.hello(device, config.sampleRate, battery(), token, text))) {
             t.closeSocket()
             throw LinkNetworkException("Could not send hello")
         }

@@ -39,12 +39,13 @@ object LinkMessages {
         LinkMessage.Unknown
     }
 
-    fun hello(device: String, sampleRate: Int, battery: BatteryReading? = null, token: String? = null): String = buildJsonObject {
+    fun hello(device: String, sampleRate: Int, battery: BatteryReading? = null, token: String? = null, text: String? = null): String = buildJsonObject {
         put("type", "hello")
         if (token != null) put("token", token)
         put("sampleRate", sampleRate)
         put("device", device)
         put("mode", "conversation")
+        if (text != null) put("text", text) // debug text turn, see docs/link-protocol.md
         if (battery != null) {
             put("battery", buildJsonObject {
                 put("level", battery.level)

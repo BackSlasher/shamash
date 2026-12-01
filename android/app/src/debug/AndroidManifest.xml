@@ -25,6 +25,13 @@
             </intent-filter>
         </receiver>
         <receiver
+            android:name=".pclink.TurnReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="net.backslasher.shamash.TURN" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".ui.ShowReceiver"
             android:exported="true">
             <intent-filter>

@@ -102,6 +102,8 @@ class SessionControllerTest {
     ) : ReplyProvider {
         var cancelled = false
         var awaited = 0
+        var textTurn: String? = null
+        override suspend fun openTextTurn(text: String) { textTurn = text }
         override suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit, onActivity: () -> Unit) {
             awaited++
             delay(replyDelayMs)
@@ -248,6 +250,22 @@ class SessionControllerTest {
         assertEquals("שלום, מה שלומך?", e.controller.model.value.transcript)
         assertEquals("היי, מה נשמע", e.controller.model.value.reply)
         assertFalse(rp.cancelled)
+    }
+
+    @Test
+    fun textTurnSkipsRecordingAndRunsTheReplyPath() = runTest {
+        val rp = FakeReplyProvider()
+        val e = env(replyProvider = rp)
+        e.controller.startTextTurn("תחכה בבקשה")
+        assertEquals(ShamashState.WORKING, e.state)
+        advanceTimeBy(1_200); runCurrent()
+        assertEquals("תחכה בבקשה", rp.textTurn)
+        assertEquals("תחכה בבקשה", e.controller.model.value.transcript)
+        assertEquals("היי, מה נשמע", e.controller.model.value.reply)
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertEquals(0, e.capture.chunks)
+        assertTrue(e.files("wav").isEmpty())
     }
 
     @Test

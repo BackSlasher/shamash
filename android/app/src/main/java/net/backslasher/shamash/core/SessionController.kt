@@ -166,6 +166,32 @@ class SessionController(
         sessionJob = scope.launch { runSession(signal) }
     }
 
+    /**
+     * Debug aid (reached only through DebugHooks): a link turn whose transcript is [text], with no
+     * microphone and no speech-to-text. Only from IDLE and only in link mode.
+     */
+    fun startTextTurn(text: String) {
+        val rp = replyProvider ?: return
+        if (_model.value.state != ShamashState.IDLE || text.isBlank() || sessionJob?.isActive == true) return
+        lastReply = ""
+        lastFinal = text
+        setModel(ShamashState.WORKING, text, isFinal = true)
+        sessionJob = scope.launch {
+            try {
+                withTimeout(config.connectTimeoutMs) { rp.openTextTurn(text) }
+            } catch (e: TimeoutCancellationException) {
+                fail("Timed out opening the link (${config.connectTimeoutMs} ms)", ErrorKind.NO_NETWORK)
+                return@launch
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail("Cannot open the link: ${describe(e)}", classify(e))
+                return@launch
+            }
+            runReply(rp, text, clock.elapsedMs())
+        }
+    }
+
     // ---- the session ----
 
     private suspend fun runSession(signal: CompletableDeferred<Unit>) {
