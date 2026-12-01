@@ -1,0 +1,21 @@
+{
+  "name": "open-program",
+  "keep_apps": false,
+  "setup": [
+    "Get-Process OUTLOOK -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }; Start-Sleep 8"
+  ],
+  "turns": [
+    {"say": "פתח לי את האאוטלוק", "expect_tools": ["open_program"], "only_tools": ["open_program"], "expect_result_prefix": {"open_program": "opened"}},
+    {"say": "תפתח עכשיו את וורד", "expect_tools": ["open_program"], "only_tools": ["open_program"], "expect_result_prefix": {"open_program": "opened"}},
+    {"say": "תביא לי שוב את האאוטלוק, הוא נעלם לי מאחורי וורד", "expect_tools": ["open_program"], "only_tools": ["open_program"], "expect_result_prefix": {"open_program": "focused"}}
+  ],
+  "expect_state": [
+    {"ps": "(Get-Process OUTLOOK -ErrorAction SilentlyContinue | Measure-Object).Count", "equals": "1"},
+    {"ps": "(Get-Process OUTLOOK -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -ne '' | Measure-Object).Count", "equals": "1"},
+    {"ps": "(Get-Process WINWORD -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -ne '' | Measure-Object).Count", "equals": "1"}
+  ],
+  "teardown": [
+    "Get-Process WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }",
+    "Get-Process OUTLOOK -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }"
+  ]
+}

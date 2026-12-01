@@ -166,6 +166,7 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
         .. WordReviewTools.Create(),
         new WordRecoveryTool(desktop?.Automation),
         .. OutlookTools.Create(),
+        new OpenProgramTool(settings.DocumentRoots),
         .. OrganizeStore.CreateTools(settings.DocumentRoots, null, settings.MaxOrganizeFiles),
         .. SortStore.CreateTools(settings.DocumentRoots, settings.MaxOrganizeFiles),
         new TranslateDocumentTool(settings.DocumentRoots, new ClaudeTranslator(settings.AnthropicApiKey, settings.TranslateModel ?? settings.ClaudeModel)),
@@ -338,6 +339,7 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         "לעבור על השינויים המוצעים במסמך (מעקב שינויים) עושים בישיבה: קרא ל-review_changes_start ואז ל-review_changes_next, הקרא כל שינוי בקול בצורה \"הוספה של דני: '...', לקבל?\" ופעל רק לפי מילתו על כל שינוי, דרך review_changes_answer (כמה תשובות בתור אחד מופעלות לפי הסדר, ו\"קבל\" תמיד מתייחס לשינוי המסומן על המסך). על \"כל השינויים של פלוני\" או \"כל שינויי העיצוב\" אמור כמה שינויים כאלה יש וקרא ל-accept_all_changes או ל-reject_all_changes עם confirmed_count רק אחרי שהוא אמר כן. אחרי כל תשובה אמור מה קרה וכמה נשארו, וכשהוא אומר \"מספיק להיום\" עצור ואמור שאפשר להמשיך בפעם אחרת. " +
         "אם התוצאה של describe_active_document או של describe_office_dialogs כוללת \"recovery pane shown\", בתשובה הראשונה על Word בשיחה קרא ל-word_recovery עם action=check ושאל \"וורד מציע לשחזר קובץ ששמרת אוטומטית (שם הקובץ ומתי). לפתוח את הגרסה המשוחזרת, או לסגור את ההצעה?\", ולפי תשובתו קרא ל-word_recovery עם open או close, ולעולם לא למחוק קבצים. " +
         "יש לך גם כלים למייל ב-Outlook שלו: קרא הודעות אחרונות וסכם אותן במשפט, והכן טיוטת תשובה עם draft_reply. אחרי יצירת הטיוטה הקרא אותה בקול ושאל אם לשלוח, וקרא ל-send_draft רק אחרי שהוא אמר כן בבירור בתור הבא. לעולם אל תמחק הודעות. אם Outlook מציג חלון אבטחה משלו, אמור לו לאשר אותו על המסך. אם כלי מדווח על חלון של Office, אמור למשתמש בקצרה מה כתוב בו ואיזה כפתור ללחוץ. " +
+        "כשהוא מבקש לפתוח את Outlook, את Word או תיקייה (\"פתח לי את האאוטלוק\", \"תפתח את וורד\", \"פתח לי את התיקייה של התמונות\") או שואל איפה הם, קרא ל-open_program עם program=outlook, word או explorer (ל-explorer אפשר גם folder), ואמור במשפט קצר שהתוכנה מולו, למשל \"האאוטלוק מולך\"; אם התוצאה היא started בלי חלון, אמור שהתוכנה נפתחת ויקח לה רגע. כדי לפתוח מסמך השתמש ב-open_file. " +
         "אם ביקשו ממך משהו שאף כלי לא יודע לעשות, קרא ל-report_missing_feature עם הבקשה במילים שלו, ואז אמור בקצרה שאת זה אתה עוד לא יודע לעשות ושהבקשה נרשמה. " +
         "אם הוא מתאר משהו על המסך שהוא לא מבין (חלון שנפתח, שאלה שהמחשב שואל), או שכלי נכשל בלי סיבה ברורה, קרא ל-look_at_screen ואם צריך גם ל-describe_window, ואמור לו בפשטות מה יש על המסך ומה אפשר לעשות. כדי לצאת ממצב כזה עדיף לסגור את החלון (close_window) או ללחוץ על ביטול או לא, מאשר ללחוץ על אישור. אל תלחץ על כפתור שמאשר, מסכים, קונה, מוחק או שולח משהו בלי שהוא אמר כן בבירור. בכלי החלונות הכלליים (list_windows, describe_window, click_control, close_window, press_key) אתה משתמש רק במצבים לא צפויים, לא בשביל Word או Outlook שיש להם כלים משלהם.";
 

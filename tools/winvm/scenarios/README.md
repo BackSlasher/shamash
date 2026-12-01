@@ -81,6 +81,7 @@ One JSON file per scenario in this folder, run in file-name order:
 | `find-open-close` | search without opening; open; is it open; close; no Word window with the letter left |
 | `translate-existing` | translate the letter to English and open it; the `*English*.docx` exists in `Documents\מכתבים` (removed again); close the translation, no Word left |
 | `mail-list-no-send` | list the three latest mails; never `send_draft` or `draft_reply` |
+| `open-program` | Outlook closed: "open Outlook" -> `open_program` result `opened`; "open Word" -> `opened`; "bring Outlook back, it is behind Word" -> `focused`; one Outlook process with a window, one Word window; only `open_program` is called; both programs closed politely in teardown. The foreground window is not asserted (the ssh session cannot read the interactive foreground) |
 | `dedup-ask-then-no` | `find_duplicates` on the articles folder, no `apply_plan`; after "no" still none and no `כפולים` folder |
 | `dedup-yes-undo` | "yes" applies the plan, "put everything back" calls `undo_plan`; `כפולים` is absent or has no files |
 | `index-down` | `WSearch` stopped: `search_documents` returns `error:` and no other tool runs; teardown starts the service, `run.sh` then waits 70 s |

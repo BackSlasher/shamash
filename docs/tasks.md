@@ -294,7 +294,7 @@ VM run (2026-11-28, 0.1.25 with the keyboard answer): the keep-files question (U
 
 ### Reported from his PC on the first day (2026-12-01)
 
-### Open or focus a program                              status: backlog
+### Open or focus a program                              status: built (unit tests; VM pending)
 Ask: "פתח לי את האאוטלוק", "תפתח את וורד"
 Also phrased as: "תביא לי את האאוטלוק", "איפה האאוטלוק?"
 What should happen: a tool that starts a named program (Outlook, Word, Explorer, the PDF viewer) or brings its existing window to the front (same focus workaround as "Bring a document to the front"). The model answered "I cannot open the Outlook window yet" and logged a missing feature; a minute later Outlook was already open and it described where to click instead.
