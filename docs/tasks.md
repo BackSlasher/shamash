@@ -294,7 +294,7 @@ VM run (2026-11-28, 0.1.25 with the keyboard answer): the keep-files question (U
 
 ### Reported from his PC on the first day (2026-12-01)
 
-### Open or focus a program                              status: built (unit tests; VM pending)
+### Open or focus a program                              status: tested-vm (0.1.29: scenario on the Office VM, 2026-12-01)
 Ask: "פתח לי את האאוטלוק", "תפתח את וורד"
 Also phrased as: "תביא לי את האאוטלוק", "איפה האאוטלוק?"
 What should happen: a tool that starts a named program (Outlook, Word, Explorer, the PDF viewer) or brings its existing window to the front (same focus workaround as "Bring a document to the front"). The model answered "I cannot open the Outlook window yet" and logged a missing feature; a minute later Outlook was already open and it described where to click instead.
@@ -305,7 +305,7 @@ Confirmation needed: none.
 Seed data for the VM: Outlook closed, then Outlook open behind Word.
 Done when: both cases end with the program's window active.
 
-### Read a mail attachment                               status: built (unit tests; VM pending)
+### Read a mail attachment                               status: tested-vm (0.1.29: scenario on the Office VM, 2026-12-01)
 Ask: "מה חוות הדעת שבמייל?", "תקרא לי את הקובץ שמצורף למייל"
 Also phrased as: "מה כתוב בקובץ ששלחו לי?"
 What should happen: `read_mail` lists the attachments with ids; a tool saves a chosen attachment to a fixed folder under Documents (never overwriting, `(2)` suffix) and returns the path so the document tools can read or open it. The first day he asked for an opinion that was a .docx attached to an email; the model could only report that attachments are out of reach, and he opened it by hand.
@@ -316,7 +316,7 @@ Confirmation needed: none for .docx/.pdf/.txt; anything else is refused with a p
 Seed data for the VM: a mail with a .docx and a .pdf attached in the private PST fixture.
 Done when: the attachment's content is read aloud and the saved copy sits under Documents.
 
-### Change Word's view                                   status: built (unit tests; VM pending)
+### Change Word's view                                   status: tested-vm (0.1.29: scenario on the Office VM, 2026-12-01)
 Ask: "תחזיר את וורד למצב רגיל", "המסמך נראה מוזר"
 Also phrased as: "וורד נראה אחרת", "איך חוזרים לעמוד הרגיל?"
 What should happen: he moved from Print Layout to Read Mode by accident (a stray click or the status-bar view buttons) and could not get back. A tool sets the active window's view (`ActiveWindow.View.Type = wdPrintView`, leaving Read Mode first with `ActiveWindow.View.ReadingLayout = False`), reports the current view, and optionally zoom (`View.Zoom.Percentage`). `describe_active_document` should mention the view when it is not Print Layout so the model notices without being asked.
@@ -327,7 +327,7 @@ Confirmation needed: none.
 Seed data for the VM: a document open in Read Mode, another in Web Layout at 50% zoom.
 Done when: both return to Print Layout at 100% and the description names the view.
 
-### Word's Protected View                               status: built (unit tests; VM pending)
+### Word's Protected View                               status: tested-vm (0.1.29: scenario on the Office VM, 2026-12-01)
 Ask: "כמה מילים יש במסמך?", "תקרא לי את המסמך" (on a file that came by mail or download)
 Also phrased as: "למה אתה לא רואה את המסמך?"
 What should happen: a .docx opened from an email attachment or a download opens in Protected View (yellow bar, "Enable Editing"). There `Application.ActiveDocument` throws and the document tools see nothing, so even a word count fails. Detect it (`Application.ProtectedViewWindows.Count > 0`, `ActiveProtectedViewWindow.Document` gives the path), and do two things: (a) answer read-only questions without leaving Protected View, by reading the file from disk (the existing .docx reader) or through `ActiveProtectedViewWindow.Document` where Word allows it (verify on the VM what that object exposes: text and statistics are believed readable, editing is not); (b) when he wants to edit, say that Word is protecting the file because it came from outside, and only on his word call `ActiveProtectedViewWindow.Edit()` (the same as the Enable Editing button). `describe_active_document` must say "פתוח בתצוגה מוגנת" so the model knows why its edits are refused. Seen on his PC on the first day (2026-12-01).
