@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -364,7 +366,7 @@ class SessionController(
             when {
                 rp == null -> setModel(ShamashState.IDLE, text, isFinal = true)
                 text.isBlank() -> drainEmptyTurn(rp)
-                else -> runReply(rp, text)
+                else -> runReply(rp, text, stopAt ?: clock.elapsedMs())
             }
         } else {
             fail(error ?: "Unknown error", errorKind)
@@ -383,11 +385,24 @@ class SessionController(
     }
 
     /** Link mode: transcript shown, wait for the PC's reply text, then its audio. */
-    private suspend fun runReply(rp: ReplyProvider, transcript: String) {
+    private suspend fun runReply(rp: ReplyProvider, transcript: String, turnStartMs: Long) {
         replyInFlight = true
         setModel(ShamashState.WORKING, transcript, isFinal = true)
         try {
-            withTimeout(config.linkReplyTimeoutMs) {
+            var lastActivityMs = clock.elapsedMs()
+            coroutineScope {
+                // Idle timer: reset by every message from the PC (working keep-alives included).
+                // Hard cap: counted from the end of recording, never reset.
+                val watchdog = launch {
+                    while (true) {
+                        val now = clock.elapsedMs()
+                        val capLeft = turnStartMs + config.linkTurnHardCapMs - now
+                        val idleLeft = lastActivityMs + config.linkIdleTimeoutMs - now
+                        if (capLeft <= 0) throw ReplyTooLongException()
+                        if (idleLeft <= 0) throw ReplyIdleException()
+                        delay(minOf(capLeft, idleLeft))
+                    }
+                }
                 rp.awaitReply(
                     onReplyText = { reply ->
                         if (replyInFlight) {
@@ -398,14 +413,20 @@ class SessionController(
                     onSpeakingStarted = {
                         if (replyInFlight) _model.update { it.copy(state = ShamashState.SPEAKING) }
                     },
+                    onActivity = { lastActivityMs = clock.elapsedMs() },
                 )
+                watchdog.cancel()
             }
             replyInFlight = false
             _model.value = idleModel()
-        } catch (e: TimeoutCancellationException) {
+        } catch (e: ReplyIdleException) {
             replyInFlight = false
             rp.cancelReply()
-            fail("Timed out waiting for the reply (${config.linkReplyTimeoutMs} ms)", ErrorKind.NO_NETWORK)
+            fail("No message from the PC for ${config.linkIdleTimeoutMs} ms", ErrorKind.NO_NETWORK)
+        } catch (e: ReplyTooLongException) {
+            replyInFlight = false
+            rp.cancelReply()
+            fail("The turn took more than ${config.linkTurnHardCapMs} ms", ErrorKind.TOO_LONG)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -414,6 +435,9 @@ class SessionController(
             fail("Reply failed: ${describe(e)}", classify(e))
         }
     }
+
+    private class ReplyIdleException : Exception()
+    private class ReplyTooLongException : Exception()
 
     private companion object {
         const val SKIP_STREAM_MS = 200

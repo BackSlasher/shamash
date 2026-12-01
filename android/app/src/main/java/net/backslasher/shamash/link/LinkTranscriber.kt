@@ -35,8 +35,8 @@ import okio.ByteString.Companion.toByteString
 private const val TAG = "Shamash"
 
 interface ReplyProvider {
-    /** Waits for the assistant reply and plays its audio. Calls [onReplyText] when the text arrives and [onSpeakingStarted] at the first audio frame; returns when playback is done. Throws on error. */
-    suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit)
+    /** Waits for the assistant reply and plays its audio. Calls [onActivity] for every message or audio frame from the PC (the caller's idle timer), [onReplyText] when the text arrives and [onSpeakingStarted] at the first audio frame; returns when playback is done. Throws on error. */
+    suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit, onActivity: () -> Unit = {})
 
     /** Tap while thinking/speaking: send cancel, stop audio, close. */
     fun cancelReply()
@@ -263,13 +263,15 @@ class LinkTranscriber(
         }
     }
 
-    override suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit) {
+    override suspend fun awaitReply(onReplyText: (String) -> Unit, onSpeakingStarted: () -> Unit, onActivity: () -> Unit) {
         val t = turn ?: throw LinkNetworkException("Link not open")
         try {
             withContext(ioDispatcher) {
                 var started = false
                 while (true) {
-                    when (val e = t.next()) {
+                    val e = t.next()
+                    if (e is Event.Text || e is Event.Binary) onActivity()
+                    when (e) {
                         is Event.Text -> when (val m = e.msg) {
                             is LinkMessage.Reply -> {
                                 _replyText.value = m.text

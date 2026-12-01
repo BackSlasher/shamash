@@ -310,6 +310,7 @@ private fun LevelMeter(level: () -> Float) {
 private fun ErrorContent(model: ScreenModel) {
     val hebrew = when (model.errorKind) {
         ErrorKind.NO_NETWORK -> "אין חיבור"
+        ErrorKind.TOO_LONG -> "זה לוקח יותר מדי זמן"
         ErrorKind.MICROPHONE -> "אין גישה למיקרופון"
         else -> "משהו השתבש"
     }

@@ -37,8 +37,13 @@ data class ShamashConfig(
     val lockTask: Boolean = false,
     /** True for offline testing (-PfakeTranscriber=true): uses FakeTranscriber instead of ElevenLabs. */
     val useFakeTranscriber: Boolean = BuildConfig.FAKE_TRANSCRIBER,
-    /** Link mode: budget for the whole reply (text plus audio playback) after the transcript. */
-    val linkReplyTimeoutMs: Long = 60_000L,
+    /**
+     * Link mode: no message of any kind from the PC for this long means the link is dead (NO_NETWORK).
+     * The PC sends a `working` keep-alive every 5 s while a tool or the model runs.
+     */
+    val linkIdleTimeoutMs: Long = 60_000L,
+    /** Link mode: the whole turn, counted from the end of recording, fails with TOO_LONG after this. */
+    val linkTurnHardCapMs: Long = 300_000L,
     /**
      * Media (STREAM_MUSIC) volume the app sets whenever it comes to the foreground, as a fraction of
      * the maximum; null leaves the phone's setting alone. 1.0 because the speaker is quiet and the
