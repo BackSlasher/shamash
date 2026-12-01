@@ -327,6 +327,17 @@ Confirmation needed: none.
 Seed data for the VM: a document open in Read Mode, another in Web Layout at 50% zoom.
 Done when: both return to Print Layout at 100% and the description names the view.
 
+### Word's Protected View                               status: backlog
+Ask: "כמה מילים יש במסמך?", "תקרא לי את המסמך" (on a file that came by mail or download)
+Also phrased as: "למה אתה לא רואה את המסמך?"
+What should happen: a .docx opened from an email attachment or a download opens in Protected View (yellow bar, "Enable Editing"). There `Application.ActiveDocument` throws and the document tools see nothing, so even a word count fails. Detect it (`Application.ProtectedViewWindows.Count > 0`, `ActiveProtectedViewWindow.Document` gives the path), and do two things: (a) answer read-only questions without leaving Protected View, by reading the file from disk (the existing .docx reader) or through `ActiveProtectedViewWindow.Document` where Word allows it (verify on the VM what that object exposes: text and statistics are believed readable, editing is not); (b) when he wants to edit, say that Word is protecting the file because it came from outside, and only on his word call `ActiveProtectedViewWindow.Edit()` (the same as the Enable Editing button). `describe_active_document` must say "פתוח בתצוגה מוגנת" so the model knows why its edits are refused. Seen on his PC on the first day (2026-12-01).
+Touches: the Word window; the file on disk is only read.
+Must never: strip the mark-of-the-web from the file; enable editing without asking; edit a document while it is in Protected View.
+Spoken result: "המסמך פתוח בתצוגה מוגנת כי הגיע מבחוץ. יש בו 1,200 מילים" / "לאפשר עריכה?".
+Confirmation needed: before Enable Editing.
+Seed data for the VM: a .docx with the Zone.Identifier stream set (download it inside the VM or write the stream), opened in Word.
+Done when: the word count and a read-aloud work while the yellow bar is still up, and "כן, תאפשר עריכה" removes the bar.
+
 ### Phone feedback and test tooling
 
 ### Phone: show what is happening                       status: in use (0.1.28: owner's first-day feedback applied: the reply fills the screen and shrinks to fit instead of being cut at the two-thirds line, auto-scrolls with the audio when still too long; "working" is a yellow/orange pulse instead of the subtle amber sweep)
