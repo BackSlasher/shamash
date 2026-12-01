@@ -19,18 +19,49 @@ public sealed class OrganizePlan(string id, string folder, IReadOnlyList<DupGrou
 }
 
 /// <summary>Plans, the move journal and the plan-file opener, shared by the three organise tools.</summary>
-public sealed class OrganizeStore(string journalPath, Action<string>? openFile = null)
+public sealed class OrganizeStore(string journalPath, Action<string>? openFile = null, Func<string, CancellationToken, bool>? bringToFront = null)
 {
     public const string DuplicatesFolder = "כפולים";
 
     /// <summary>The store the running service uses: process-wide plans, journal under LocalAppData.</summary>
-    public static OrganizeStore Default { get; } = new(DefaultJournalPath(), DefaultOpen);
+    public static OrganizeStore Default { get; } = new(DefaultJournalPath(), DefaultOpen, DefaultBringToFront);
 
     private readonly object _lock = new();
     private readonly Dictionary<string, OrganizePlan> _plans = new();
     private int _counter;
     public string JournalPath { get; } = journalPath;
     public Action<string>? OpenFile { get; } = openFile;
+
+    /// <summary>After OpenFile: finds the window of the plan file and brings it to the front; true when it did. Null where there is no window to find.</summary>
+    public Func<string, CancellationToken, bool>? BringToFront { get; } = bringToFront;
+
+    public const int FrontWaitSeconds = 5;
+
+    /// <summary>Tries <paramref name="attempt"/> every <paramref name="interval"/> until it returns true or <paramref name="total"/> has passed.</summary>
+    public static bool Poll(Func<bool> attempt, TimeSpan total, TimeSpan interval, Action<TimeSpan> sleep, CancellationToken ct)
+    {
+        for (var waited = TimeSpan.Zero; ; waited += interval)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (attempt()) return true;
+            if (waited + interval > total) return false;
+            sleep(interval);
+        }
+    }
+
+    /// <summary>Waits up to 5 s for a window titled with the plan file's name (Notepad) and takes the foreground with the same workaround as focus_document.</summary>
+    private static bool DefaultBringToFront(string planFile, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+#pragma warning disable CA1416
+        var name = Path.GetFileNameWithoutExtension(planFile);
+        return Poll(() =>
+        {
+            var w = WindowNative.VisibleWindows().FirstOrDefault(x => x.Title.Contains(name, StringComparison.OrdinalIgnoreCase));
+            return w is not null && WindowNative.BringToFront(w.Handle) is not null;
+        }, TimeSpan.FromSeconds(FrontWaitSeconds), TimeSpan.FromMilliseconds(250), Thread.Sleep, ct);
+#pragma warning restore CA1416
+    }
 
     public OrganizePlan Add(string folder, IReadOnlyList<DupGroup> groups)
     {
@@ -207,14 +238,22 @@ public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStor
         var plan = store.Add(folder, groups);
         var bytes = groups.Sum(g => g.Duplicates.Sum(d => new FileInfo(d).Length));
         var planFile = WritePlanFile(plan, folder);
+        var front = "";
         if (planFile is not null)
         {
-            try { store.OpenFile?.Invoke(planFile); } catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            var opened = false;
+            try { store.OpenFile?.Invoke(planFile); opened = store.OpenFile is not null; } catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            if (opened && store.BringToFront is { } bring)
+            {
+                var ok = false;
+                try { ok = bring(planFile, ct); } catch (Exception e) when (e is not OperationCanceledException) { }
+                front = ok ? "; plan opened in front" : "; plan opened (could not bring to front)";
+            }
         }
 
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture, $"plan_id: {plan.Id}\nfolder: {Path.GetFileName(folder)}\nscanned: {items.Count} files\ngroups: {groups.Count}\nduplicate files: {plan.DuplicateCount}\nbytes: {bytes}\n");
-        sb.Append(planFile is null ? "plan file: not written\n" : "plan file: written and opened on screen\n");
+        sb.Append(planFile is null ? "plan file: not written\n" : "plan file: written and opened on screen" + front + "\n");
         if (partial) sb.Append(PartialLine).Append('\n');
         var n = 0;
         foreach (var g in groups.Take(MaxGroupsReturned))
