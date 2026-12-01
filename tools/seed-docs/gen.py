@@ -3,7 +3,7 @@
 
   podman run --rm -v tools/seed-docs:/src:Z -v ~/vm/shamash-win11/shared/seed:/out:Z docker.io/library/python:3.12 \
     sh -c 'apt-get update -qq && apt-get install -y -qq fonts-dejavu-core >/dev/null && \
-           pip install -q python-docx openpyxl reportlab python-bidi && python /src/gen.py /out'
+           pip install -q python-docx openpyxl reportlab python-bidi pillow && python /src/gen.py /out'
 """
 import os, sys, random, io, shutil, datetime as dt
 from docx import Document
@@ -359,7 +359,7 @@ def build_copy_source_docx(when):
 when_copy = ANCHOR - dt.timedelta(days=4)
 add("מאמרים/ירושלים בתקופה העות'מאנית.docx", build_copy_source_docx(when_copy), when_copy)
 
-# ---- pictures for "insert a picture": three small PNGs with Hebrew names (two with similar names), raw bytes, deterministic. The VM's Pictures folder must receive the תמונות folder.
+# ---- pictures for "insert a picture": four PNGs with Hebrew names (two with similar names), raw bytes, deterministic. The VM's Pictures folder must receive the תמונות folder.
 def png(w, h, color_at):
     import zlib, struct
     raw = b"".join(b"\x00" + b"".join(bytes(color_at(x, y, w, h)) for x in range(w)) for y in range(h))
@@ -371,6 +371,18 @@ when_pic = ANCHOR - dt.timedelta(days=9)
 add("תמונות/הכותל בחורף.png", png(240, 160, wall((120, 140, 170), (200, 210, 225))), when_pic)
 add("תמונות/הכותל בקיץ.png", png(240, 160, wall((214, 170, 100), (240, 215, 160))), when_pic)
 add("תמונות/סבתא ברחובות.png", png(160, 240, lambda x, y, w, h: (96, 150, 96) if (x // 16 + y // 16) % 2 else (150, 200, 140)), when_pic)
+def sign_png():   # a library sign with three large lines of Hebrew text, for "read the text in the picture"
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.new("RGB", (480, 320), (244, 240, 228))
+    d = ImageDraw.Draw(im)
+    d.rectangle([6, 6, 473, 313], outline=(40, 50, 70), width=4)
+    for text, size, y in (("ברוכים הבאים", 52, 40), ("הספרייה העירונית", 44, 130), ("פתוח 8:00 - 16:00", 40, 225)):
+        f = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size, layout_engine=ImageFont.Layout.BASIC)  # BASIC: no bidi of its own, get_display below orders it
+        t = get_display(text)
+        w = d.textlength(t, font=f)
+        d.text(((480 - w) / 2, y), t, font=f, fill=(25, 30, 45))
+    b = io.BytesIO(); im.save(b, "PNG", optimize=False); return b.getvalue()
+add("תמונות/שלט בכניסה.png", sign_png(), when_pic)
 
 # ---- review target for the "review the suggested changes" tools: eight tracked changes by two authors, written as raw w:ins / w:del / w:rPrChange
 REV_AUTHORS = {"d": "דני לוי", "r": "רינה כהן"}
