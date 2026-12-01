@@ -66,6 +66,7 @@ Conversation mode, in order after `end`:
 | type | fields | meaning |
 |---|---|---|
 | `transcript` | `text` (string, may be empty) | batch speech-to-text of everything received. Empty text means nothing usable was heard: the PC then sends `done` and skips the reply. |
+| `working` | `stage`: `tool` / `llm`, `name` (the tool's name, `""` for `llm`), `ms` (ms since that stage began) | keep-alive, see below; zero or more, only between `transcript` and `reply` |
 | `reply` | `text` | the assistant's answer as text, sent before any audio |
 | `audio_start` | `sampleRate` (16000) | reply audio follows as binary frames of raw 16-bit mono little-endian PCM (no header; chunk size arbitrary) |
 | binary | PCM bytes | play as they arrive |
@@ -73,13 +74,15 @@ Conversation mode, in order after `end`:
 | `done` | – | turn complete; the PC closes the socket after sending it |
 | `error` | `stage`: `stt` / `llm` / `tts` / `internal`, `message` | the turn failed; the phone shows its error state. The PC closes after sending it. |
 
+Keep-alive: while a turn is between `transcript` and `reply`, and a tool call or a model call has been running for 5 s or more, the PC sends `{"type":"working","stage":"tool","name":"find_duplicates","ms":15000}` every 5 s (a constant, not a setting). `stage` is `tool` while a tool runs (`name` is the tool) or `llm` while the model is thinking (`name` is `""`); `ms` is the time since that call began. A tool or model call shorter than 5 s sends nothing. The messages go through the same one-frame-at-a-time writer as the rest of the turn, so a text frame never splits a binary audio frame, and none is sent after `reply`, `done` or `error`, or after a cancel. The phone resets its reply timer on every message from the PC, so a long tool does not look like a dead connection; clients must ignore message types they do not know, and `working` is one a client may ignore entirely.
+
 The PC never sends `ack` in conversation mode. A `cancel` from the phone may cross any of the above;
 the PC stops at the next opportunity and closes without `done`.
 
 ## Timing expectations
 
 - The phone waits up to 90 s after `end` for `transcript` (batch STT of up to 120 s of audio).
-- `reply` should follow `transcript` within the LLM latency; the phone shows an amber "thinking" state meanwhile.
+- `reply` should follow `transcript` within the LLM latency; the phone shows an amber "thinking" state meanwhile. While a tool or the model takes longer than 5 s the PC sends `working` every 5 s, so the phone's reply timeout counts from the last message of any kind, not from `transcript`.
 - The first audio frame should follow `reply` within about a second (TTS first-byte latency measured at 480 ms from the phone).
 
 ## Conversation memory

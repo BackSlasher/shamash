@@ -102,7 +102,7 @@ public sealed class TurnResult
 }
 
 /// <summary>Runs one conversation turn: STT, LLM, TTS, against an abstract sender. Holds the running history.</summary>
-public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpeech tts, ILogger log, bool allowTextTurns = false, IReadOnlyList<IAgentTool>? tools = null)
+public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpeech tts, ILogger log, bool allowTextTurns = false, IReadOnlyList<IAgentTool>? tools = null, TimeProvider? clock = null)
 {
     /// <summary>The tools the conversation uses; the link's direct `tool` message (test aid) looks them up here.</summary>
     public IReadOnlyList<IAgentTool> Tools { get; } = tools ?? [];
@@ -185,10 +185,15 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
         yield return new PressKeyTool(desktop.Automation);
     }
 
-    public async Task<TurnResult> RunAsync(byte[] pcm, int sampleRate, ITurnSender sender, CancellationToken ct, string? text = null, bool noTts = false)
+    public async Task<TurnResult> RunAsync(byte[] pcm, int sampleRate, ITurnSender rawSender, CancellationToken ct, string? text = null, bool noTts = false)
     {
         var result = new TurnResult();
         var usage = UsageScope.Begin();
+        var time = clock ?? TimeProvider.System;
+        var activity = TurnActivity.Begin(time);
+        // One frame at a time: the keep-alive ticker shares this writer with the turn.
+        ITurnSender sender = new SerializedSender(rawSender);
+        KeepAliveTicker? ticker = null;
         var total = Stopwatch.StartNew();
         var stage = "stt";
         try
@@ -213,6 +218,7 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
             // 2. transcript
             stage = "internal";
             await sender.SendTextAsync(TurnJson.Message("transcript", ("text", transcript)), ct);
+            if (transcript.Length > 0) ticker = KeepAliveTicker.Start(sender, activity, time, log, ct);
             if (transcript.Length == 0)
             {
                 await sender.SendTextAsync(TurnJson.Message("done"), ct);
@@ -224,9 +230,12 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
             // 3. LLM
             stage = "llm";
             sw.Restart();
-            var raw = llm is IToolReplyModel tm
-                ? await tm.ReplyAsync(HistorySnapshot(), transcript, result.ToolCalls, ct)
-                : await llm.ReplyAsync(HistorySnapshot(), transcript, ct);
+            string raw;
+            using (TurnActivity.Enter("llm"))
+                raw = llm is IToolReplyModel tm
+                    ? await tm.ReplyAsync(HistorySnapshot(), transcript, result.ToolCalls, ct)
+                    : await llm.ReplyAsync(HistorySnapshot(), transcript, ct);
+            await StopTicker();
             var reply = raw.Trim();
             if (reply.Length == 0) throw new StageException("llm", "empty reply");
             result.Reply = reply;
@@ -293,12 +302,14 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
         catch (Exception e) when (ct.IsCancellationRequested)
         {
             _ = e;
+            await StopTicker();
             result.CancelledAt = stage;
             result.TotalMs = total.ElapsedMilliseconds;
             log.LogInformation("turn: cancelled at {Stage}", stage);
         }
         catch (Exception e)
         {
+            await StopTicker();
             var st = e is StageException se ? se.Stage : stage;
             var msg = e is StageException ? e.Message : $"{e.GetType().Name}: {e.Message}";
             result.ErrorStage = st;
@@ -311,6 +322,13 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
         result.Usage = usage.Total;
         if (result.Usage.Calls > 0) log.LogInformation("llm usage: {Usage}", result.Usage);
         return result;
+
+        async Task StopTicker()
+        {
+            var t = ticker;
+            ticker = null;
+            if (t is not null) await t.StopAsync();
+        }
 
         void Finish()
         {

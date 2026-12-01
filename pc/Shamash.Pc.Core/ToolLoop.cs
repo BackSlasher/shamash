@@ -98,7 +98,8 @@ public static class ToolLoop
         log?.LogWarning("turn: empty reply, retrying once");
         ct.ThrowIfCancellationRequested();
         conversation.AddUserText(EmptyReplyNudge);
-        var retry = await conversation.NextAsync(false, ct);
+        ModelStep retry;
+        using (TurnActivity.Enter("llm")) retry = await conversation.NextAsync(false, ct);
         UsageScope.Record(retry.Usage);
         return retry.Text;
     }
@@ -109,7 +110,8 @@ public static class ToolLoop
         for (var round = 0; round < MaxRounds; round++)
         {
             ct.ThrowIfCancellationRequested();
-            var step = await conversation.NextAsync(tools.Count > 0, ct);
+            ModelStep step;
+            using (TurnActivity.Enter("llm")) step = await conversation.NextAsync(tools.Count > 0, ct);
             UsageScope.Record(step.Usage);
             if (step.ToolUses.Count == 0 || tools.Count == 0) return step.Text;
 
@@ -123,7 +125,8 @@ public static class ToolLoop
         }
         ct.ThrowIfCancellationRequested();
         log?.LogWarning("tools: round limit {Max} reached, asking for a final answer without tools", MaxRounds);
-        var last = await conversation.NextAsync(false, ct);
+        ModelStep last;
+        using (TurnActivity.Enter("llm")) last = await conversation.NextAsync(false, ct);
         UsageScope.Record(last.Usage);
         return last.Text;
     }
@@ -133,6 +136,7 @@ public static class ToolLoop
     {
         var sw = Stopwatch.StartNew();
         ToolResult result;
+        using var activity = TurnActivity.Enter("tool", use.Name);
         var tool = tools.FirstOrDefault(t => t.Name == use.Name);
         if (tool is null) result = new ToolResult($"error: unknown tool {use.Name}");
         else
