@@ -329,7 +329,7 @@ Done when: both return to Print Layout at 100% and the description names the vie
 
 ### Phone feedback and test tooling
 
-### Phone: show what is happening                       status: built (seen on the emulator: listening / thinking / idle states; owner to judge)
+### Phone: show what is happening                       status: in use (0.1.28: owner's first-day feedback applied: the reply fills the screen and shrinks to fit instead of being cut at the two-thirds line, auto-scrolls with the audio when still too long; "working" is a yellow/orange pulse instead of the subtle amber sweep)
 Ask (Hebrew, as he would say it): none; this is app behaviour, not a request.
 What should happen: show the transcript and the reply text on screen when the PC sends them (the protocol already carries both), a microphone level meter while listening, and the hint "לחץ שוב כשסיימת" on the red screen. Partials stay off.
 Touches: the phone app UI, link protocol (read only).
