@@ -51,6 +51,13 @@ echo "outlook policy"
 
 echo "waiting ~75 s for the indexer and the service"
 python3 -c 'import time; time.sleep(75)'
+# The installer's scheduled-task start has been seen to exit 1 with no service log (2026-12-01): check the link port, run the task once more if needed.
+listening() { "$ssh" '(Get-NetTCPConnection -LocalPort 8777 -State Listen -ErrorAction SilentlyContinue | Measure-Object).Count' 2>/dev/null | tr -d '\r' | tail -1; }
+if [ "$(listening)" != "1" ]; then
+  echo "service not listening after install; starting the Shamash.Pc task again" >&2
+  "$ssh" 'schtasks /Run /TN Shamash.Pc' >/dev/null 2>&1; python3 -c 'import time; time.sleep(15)'
+  [ "$(listening)" = "1" ] || { echo "service still not listening on 8777" >&2; exit 5; }
+fi
 ver=$("$ssh" 'Get-ChildItem "$env:LOCALAPPDATA\Shamash\logs\*.log" | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { (Get-Content $_.FullName | Select-String -Pattern "heartbeat, version (\S+)|after-install (\S+)" | Select-Object -Last 1).Matches[0].Groups | Where-Object { $_.Value -and $_.Name -ne "0" } | Select-Object -Last 1 -ExpandProperty Value }' 2>/dev/null | tr -d '\r' | tail -1)
 echo "installed version: ${ver:-unknown}"
 if [ -n "$expect" ] && [[ "${ver:-}" != "$expect"* ]]; then echo "expected $expect" >&2; exit 4; fi

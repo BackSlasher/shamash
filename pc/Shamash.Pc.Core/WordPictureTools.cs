@@ -171,7 +171,8 @@ internal sealed class FoundPicture(dynamic obj, bool inline, string file)
                     if ((int)inl.Count > 0) return new FoundPicture(inl.Item(1), true, last.File);
                 }
             }
-            catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+            // Shapes.Item(name) surfaces a missing name as ArgumentException (the shape was undone, or the document reopened).
+            catch (Exception e) when (e is COMException or ArgumentException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
             finally { ComInterop.Release(inl, r, shapes); }
         }
         dynamic? sel = null, set = null;
@@ -182,7 +183,7 @@ internal sealed class FoundPicture(dynamic obj, bool inline, string file)
             if (type == 7) { set = sel.InlineShapes; return new FoundPicture(set.Item(1), true, "selected picture"); }
             if (type == 8) { set = sel.ShapeRange; return new FoundPicture(set.Item(1), false, "selected picture"); }
         }
-        catch (Exception e) when (e is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+        catch (Exception e) when (e is COMException or ArgumentException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
         finally { ComInterop.Release(set, sel); }
         return null;
     }
