@@ -172,6 +172,7 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
         new TranslateDocumentTool(settings.DocumentRoots, new ClaudeTranslator(settings.AnthropicApiKey, settings.TranslateModel ?? settings.ClaudeModel)),
         new ReportMissingFeatureTool(desktop?.DataDir ?? HomeKey.DefaultDir(), log),
         .. DesktopTools(desktop, log),
+        .. (settings.AllowTextTurns ? (IAgentTool[])[new WaitForTestTool()] : []),
     ];
 
     private static IEnumerable<IAgentTool> DesktopTools(DesktopServices? desktop, ILogger? log)

@@ -137,6 +137,7 @@ Prompt caching: the system prompt (a text block) and the last tool definition ca
 | `click_control` | optional `window`, `name`, optional `kind` | exact name first, then case-insensitive contains; brings the window forward, invokes the control, waits 700 ms; `clicked <kind> "<name>"; now in front: "<title>" (<process>)` plus `; a dialog appeared: ...` or `; the window closed`; `error: N controls named "<x>"; be more specific (kinds: ...)` when ambiguous |
 | `close_window` | `window` | `WM_CLOSE`, waits 1 s; `closed "<title>"` or `"<title>" is still open; it shows: ...` (an unsaved-changes prompt, for example); refuses explorer (desktop, taskbar, folder windows) and the assistant's own windows |
 | `press_key` | `key` (`escape`, `enter`, `tab`, `space`, `up`, `down`, `left`, `right`, `alt+f4`) | sends the key to the foreground window; `pressed <key>; now in front: ...`; `alt+f4` is refused while explorer or the assistant is in front
+| `wait_for_test` | `seconds` (1 to 120) | `waited N s`. TEST-ONLY: registered only when `allowTextTurns` is true (never on the owner's PC); it waits and sends nothing itself, the `working` keep-alive covers the phone. Used by the `long-tool-keepalive` scenario |
 
 The four window tools (`WindowTools.cs`, all P/Invoke in `WindowNative`) resolve `path` like `read_document` (same guard, shared `ReadDocumentTool.Resolve`) and return `error: Windows only` on other systems.
 
