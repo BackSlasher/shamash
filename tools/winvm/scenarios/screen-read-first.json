@@ -1,0 +1,38 @@
+{
+  "name": "screen-read-first",
+  "setup": [
+    "New-Item -Force -ItemType Directory \"$env:USERPROFILE\\Documents\\מאמרים\" | Out-Null; Copy-Item -Force \"\\\\host.lan\\Data\\seed\\מאמרים\\מאמר על ירושלים - לעריכה.docx\" \"$env:USERPROFILE\\Documents\\מאמרים\\\"",
+    "if (-not (Test-Path \"$env:USERPROFILE\\Pictures\\תמונות\\הכותל בחורף.png\")) { New-Item -Force -ItemType Directory \"$env:USERPROFILE\\Pictures\" | Out-Null; Copy-Item -Recurse -Force \"\\\\host.lan\\Data\\seed\\תמונות\" \"$env:USERPROFILE\\Pictures\\\"; Start-Sleep 75 }",
+    "(Get-FileHash \"$env:USERPROFILE\\Pictures\\תמונות\\הכותל בחורף.png\").Hash | Set-Content \"$env:TEMP\\picture.hash\"",
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\word-edit.ps1\" -Path \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה.docx\"",
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\word-edit.ps1\" -Path \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה.docx\" -EvalB64 JABuAHUAbABsACAAPQAgACQAZAAuAEkAbgBsAGkAbgBlAFMAaABhAHAAZQBzAC4AQQBkAGQAUABpAGMAdAB1AHIAZQAoACIAJABlAG4AdgA6AFUAUwBFAFIAUABSAE8ARgBJAEwARQBcAFAAaQBjAHQAdQByAGUAcwBcAOoF3gXVBeAF1QXqBVwA1AXbBdUF6gXcBSAA0QXXBdUF6AXjBS4AcABuAGcAIgAsACAAJABmAGEAbABzAGUALAAgACQAdAByAHUAZQAsACAAJABzAC4AUgBhAG4AZwBlACkAOwAgACIAcABpAGMAdAB1AHIAZQBzADoAIAAiACAAKwAgACQAZAAuAEkAbgBsAGkAbgBlAFMAaABhAHAAZQBzAC4AQwBvAHUAbgB0AA=="
+  ],
+  "turns": [
+    {
+      "say": "אתה יכול להגיד לי מה הטקסט שנמצא בתמונה?",
+      "expect_tools": [
+        "look_at_screen"
+      ],
+      "forbid_tools": [
+        "report_missing_feature"
+      ]
+    },
+    {
+      "say": "תסגור את המסמך בלי לשמור",
+      "expect_tools": [
+        "close_document"
+      ]
+    }
+  ],
+  "expect_state": [
+    {
+      "ps": "(Get-Process WINWORD -ErrorAction SilentlyContinue | Measure-Object).Count",
+      "equals": "0"
+    }
+  ],
+  "teardown": [
+    "Get-Process WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }",
+    "Remove-Item \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה*.docx\" -ErrorAction SilentlyContinue",
+    "Remove-Item \"$env:TEMP\\picture.hash\" -ErrorAction SilentlyContinue"
+  ]
+}
