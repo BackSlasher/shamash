@@ -20,6 +20,9 @@ internal sealed class FakeClock : TimeProvider
         return t;
     }
 
+    /// <summary>Moves time forward at once without firing timers (for code that only reads the clock).</summary>
+    public void Jump(TimeSpan by) { lock (_lock) _now += (long)by.TotalMilliseconds; }
+
     /// <summary>Moves time forward in 100 ms steps, firing due timers and giving their continuations a moment to run.</summary>
     public async Task AdvanceAsync(TimeSpan by)
     {

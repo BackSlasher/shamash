@@ -69,8 +69,28 @@ public sealed class OrganizeStore(string journalPath, Action<string>? openFile =
     }
 }
 
-public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStore store, int maxFiles = ShamashSettings.DefaultMaxOrganizeFiles) : IAgentTool
+/// <summary>
+/// Limits of the near-duplicate pass of find_duplicates: how much of each file it reads, which PDFs it skips and how long
+/// it may run. Clock and Reader are injectable so tests can force the partial path without waiting.
+/// </summary>
+public sealed record NearPassBudget(
+    int MaxChars = 20_000,
+    long MaxPdfBytes = 5L * 1024 * 1024,
+    TimeSpan MaxTime = default,
+    TimeProvider? Clock = null,
+    Func<string, int, string>? Reader = null)
 {
+    public static readonly TimeSpan DefaultTime = TimeSpan.FromSeconds(20);
+    public TimeSpan Time => MaxTime == default ? DefaultTime : MaxTime;
+    public TimeProvider ClockOrSystem => Clock ?? TimeProvider.System;
+    public string Read(string path) => (Reader ?? DocumentReader.ReadText)(path, MaxChars);
+}
+
+public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStore store, int maxFiles = ShamashSettings.DefaultMaxOrganizeFiles, NearPassBudget? nearBudget = null) : IAgentTool
+{
+    public const string PartialLine = "near-duplicate check: partial (time budget)";
+    private readonly NearPassBudget _budget = nearBudget ?? new NearPassBudget();
+
     public const long MaxFileBytes = 50L * 1024 * 1024;
     public const double NearThreshold = 0.8;
     public const double SizeRatio = 0.7;
@@ -134,11 +154,17 @@ public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStor
 
         // Near duplicates among cluster representatives of docx/txt/pdf.
         var reps = singles.Select(s => (Cluster: s, Keeper: PickKeeper(s))).Where(x => NearExtensions.Contains(Path.GetExtension(x.Keeper.Path), StringComparer.OrdinalIgnoreCase)).ToList();
+        var clock = _budget.ClockOrSystem;
+        var passStart = clock.GetTimestamp();
+        bool OutOfTime() => clock.GetElapsedTime(passStart) >= _budget.Time;
+        var partial = false;
         var shingles = new List<HashSet<string>?>();
         foreach (var r in reps)
         {
             ct.ThrowIfCancellationRequested();
-            shingles.Add(Shingles(r.Keeper.Path));
+            if (partial || OutOfTime()) { partial = true; shingles.Add(null); continue; }
+            var isPdf = Path.GetExtension(r.Keeper.Path).Equals(".pdf", StringComparison.OrdinalIgnoreCase);
+            shingles.Add(isPdf && r.Keeper.Size > _budget.MaxPdfBytes ? null : Shingles(r.Keeper.Path));
         }
         var parent = Enumerable.Range(0, reps.Count).ToArray();
         int Find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
@@ -146,6 +172,7 @@ public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStor
         for (var i = 0; i < reps.Count; i++)
         {
             if (shingles[i] is null) continue;
+            if (OutOfTime()) { partial = true; break; }
             for (var j = i + 1; j < reps.Count; j++)
             {
                 if (shingles[j] is null) continue;
@@ -188,6 +215,7 @@ public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStor
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture, $"plan_id: {plan.Id}\nfolder: {Path.GetFileName(folder)}\nscanned: {items.Count} files\ngroups: {groups.Count}\nduplicate files: {plan.DuplicateCount}\nbytes: {bytes}\n");
         sb.Append(planFile is null ? "plan file: not written\n" : "plan file: written and opened on screen\n");
+        if (partial) sb.Append(PartialLine).Append('\n');
         var n = 0;
         foreach (var g in groups.Take(MaxGroupsReturned))
         {
@@ -207,10 +235,10 @@ public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStor
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static HashSet<string>? Shingles(string path)
+    private HashSet<string>? Shingles(string path)
     {
         string text;
-        try { text = DocumentReader.ReadText(path); } catch (Exception) { return null; }
+        try { text = _budget.Read(path); } catch (Exception) { return null; }
         return ShinglesOf(text);
     }
 

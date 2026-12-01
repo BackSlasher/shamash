@@ -45,6 +45,34 @@ public static class DocumentReader
     public static bool IsSupported(string path) =>
         Supported.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The first <paramref name="maxChars"/> characters at most; plain text and PDF stop reading once they have that much.</summary>
+    public static string ReadText(string path, int maxChars)
+    {
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        string text;
+        if (ext == ".pdf")
+        {
+            using var pdf = PdfDocument.Open(path);
+            var sb = new StringBuilder();
+            foreach (var page in pdf.GetPages())
+            {
+                if (sb.Length > 0) sb.Append('\n');
+                sb.Append(page.Text);
+                if (sb.Length >= maxChars) break;
+            }
+            text = sb.ToString();
+        }
+        else if (ext is ".txt" or ".md" or ".csv")
+        {
+            using var r = new StreamReader(path, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
+            var buf = new char[maxChars];
+            var n = r.ReadBlock(buf, 0, maxChars);
+            text = new string(buf, 0, n);
+        }
+        else text = ReadText(path);
+        return text.Length <= maxChars ? text : text[..maxChars];
+    }
+
     public static string ReadText(string path)
     {
         switch (Path.GetExtension(path).ToLowerInvariant())
