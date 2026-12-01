@@ -118,6 +118,13 @@ Extra seed: the `תמונות` folder (`הכותל בחורף.png`, `הכותל 
 | 17c | `set_picture_wrap` after 17b | `{"wrap":"inline"}` | `picture "הכותל בחורף.png" wrap: inline (was top_bottom)` | `$d.Shapes.Count` is 0, `$d.InlineShapes.Count` is 1 |
 | 17d | `set_picture_wrap` twice with the same wrap | `{"wrap":"square"}` | second answer: `picture "..." already has wrap: square; document:` (no `undo available`) | no change |
 | 17e | `set_picture_wrap` with an invalid value | `{"wrap":"behind"}` | `error: wrap must be inline, square, tight or top_bottom` | none |
+| 17f | `rotate_picture` after 15 (inline); note `$w=$d.InlineShapes.Item(1).Width`, `$h=...Height` first | `{"degrees":90}` | `rotated picture "הכותל בחורף.png" by 90 degrees (now 90); wrap changed to ` (the wrap Word gives the converted shape) `; document:` ... `undo available` | `$d.InlineShapes.Count` is 0, `$d.Shapes.Count` is 1, `$d.Shapes.Item(1).Rotation` is 90, Width and Height equal `$w` and `$h` (rotation does not resize), the anchor still in paragraph 3 and the picture on the same page |
+| 17g | `rotate_picture` after 17f (floating) | `{"degrees":90}` | `rotated picture "הכותל בחורף.png" by 90 degrees (now 180)` with no `wrap changed` | `.Rotation` is 180; `.Left`, `.Top`, Width, Height unchanged |
+| 17h | `rotate_picture` after 17g | `{"degrees":-90}` | `by -90 degrees (now 90)` | `.Rotation` is 90 |
+| 17i | `undo_last_edit` after 17f..17h | `{}` | `undone: 1 step` each time | after the third undo the picture is inline again at rotation 0 (`$d.InlineShapes.Count` 1, `$d.Shapes.Count` 0): conversion and rotation are ONE step |
+| 17j | `rotate_picture` with nothing inserted and nothing selected (fresh service, state file removed) | `{"degrees":90}` | `error: no picture selected or remembered; ask which picture` | none |
+| 17k | `rotate_picture` with a picture selected by the user and no session state | `{"degrees":180}` | `rotated picture "selected picture" by 180 degrees (now 180)` | that picture's `.Rotation` is 180 |
+| 17l | `rotate_picture` with bad degrees | `{"degrees":0}` / `{}` | `error: degrees is required` | none |
 | 18 | `undo_last_edit` after 15b (insert with wrap and width) | `{}` | `undone: 1 step` | the picture is gone: `$d.Shapes.Count` and `$d.InlineShapes.Count` both 0 (ONE undo for AddPicture + convert + size) |
 
 Things to look at, not assert: the exact size Word gives a PNG without DPI (the cm figures in cases 15 and 16 are estimates; read the first result and adjust); whether `ConvertToShape` leaves the picture where it was on the page; the behaviour of case 17 when the paragraph is near the bottom of a page.
