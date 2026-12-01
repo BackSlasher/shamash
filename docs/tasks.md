@@ -348,6 +348,23 @@ Confirmation needed: none.
 Seed data for the VM: a folder with 150 PDFs of 1-3 MB (generated) plus the existing dedup seed.
 Done when: the scenario's turn with that folder completes with a reply and the phone test (emulator, `tools/pclink`) shows no timeout at 90 s of tool time; the plan file is in front.
 
+### Background jobs for long tools                       status: backlog (owner 2026-12-01: keep-alive first, this next)
+Ask: the same "תעשה תוכנית כדי לסדר את התיקייה" on a big folder; with the keep-alive he waits in front of a yellow pulse for a minute with no voice.
+What should happen: a tool that is still running after about 15 s is promoted to a background job: the tool call returns `still running as job N; tell him you will report back`, the model says "אני בודק את התיקייה, זה ייקח דקה, אני אגיד לך כשאסיים", and the turn ends. When the job finishes the PC appends its result to the conversation history and pushes `{"type":"notify","text":...}` plus audio; the phone speaks it when idle (or right after the current turn) on the green reply screen. While a job runs the system prompt carries "job N (<tool> on <folder>) running for 40 s" so a button press gets "עדיין בודק" instead of a second scan; "תעצור" cancels it. Short runs stay synchronous exactly as today. Follow-ups ("אז מה מצאת?") work because the result is in history.
+Touches: PC turn pipeline and link protocol (`notify`), phone idle-state speech, docs/link-protocol.md.
+Must never: run the same job twice for the same ask; speak a notify while he is recording; lose a job result when the phone was disconnected (keep it for the next connection).
+Spoken result: "סיימתי: מצאתי 12 כפילויות, התוכנית פתוחה על המסך".
+Confirmation needed: none.
+Done when: an emulator turn with `wait_for_test` 90 s ends within 20 s with the "I will report back" reply and the notify arrives and is spoken when the job ends; the suite scenario asserts the tool sequence.
+
+### The button cancels while working                     status: backlog (proposal 2026-12-01; owner unsure, keep the UI simple)
+Ask: he changes his mind, or the PC is doing something long he did not want: "לא, עזוב".
+What should happen: no new control. Pressing the one button while the screen is WORKING (and only after it has been WORKING for at least 3 s, so a double tap does not cancel) cancels the turn: the phone sends `{"type":"cancel"}`, shows and says "ביטלתי", and returns to idle; the PC stops the tool loop at the next tool boundary (a running COM call finishes, nothing new starts), logs `turn: cancelled by phone`, and leaves history consistent (the user turn stays, with a note that it was cancelled). Pressing while SPEAKING keeps today's behaviour.
+Touches: phone SessionController and screen hint ("לחץ לביטול" under the pulse after 3 s), link protocol (`cancel`), PC turn pipeline.
+Must never: cancel on the press that ends recording; cancel a confirmed destructive step half-way (apply_plan runs to completion or is undone, never left partial).
+Spoken result: "ביטלתי".
+Done when: an emulator test presses during a `wait_for_test` 60 s turn and the PC logs the cancel within 2 s; unit tests on both sides.
+
 ### Rotate a picture in Word                             status: tested-vm (0.1.30: `rotate_picture`; the `word-rotate-picture` scenario and direct cases 17f-17l pass on the VM: an inline picture converts to a floating one with wrap "in front of text", size and anchor kept, undo walks back to inline)
 Built 2026-12-01: `rotate_picture` in `WordPictureTools.cs` (rotation is added to the shape's current one and kept within 0 to 360; an inline picture is converted with `ConvertToShape()` inside the same undo record and the result adds `; wrap changed to <actual wrap>`). Unit tests cover only the static parts (degrees, rotation arithmetic, wording, registration, prompt) because the COM side has no fake seam; still to verify on the VM: cases 17f to 17l and the `word-rotate-picture` scenario, in particular that the converted shape keeps its position and size and the wrap Word gives it.
 Ask: "בוורד יש תמונה. אתה יכול לסובב אותה?" (his PC, 2026-12-01)
