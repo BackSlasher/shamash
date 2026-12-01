@@ -361,6 +361,48 @@ public class WordCopyPictureTests
         }
     }
 
+    // ---- rotate_picture (COM part is VM-only; the decisions and wording are static)
+
+    [Fact]
+    public void RotationAfter_IsRelative_AndKeptWithin360()
+    {
+        Assert.Equal(90, WordPictureText.RotationAfter(0, 90));      // inline converted: starts at 0
+        Assert.Equal(135, WordPictureText.RotationAfter(45, 90));    // floating: added to the existing rotation
+        Assert.Equal(270, WordPictureText.RotationAfter(0, -90));
+        Assert.Equal(0, WordPictureText.RotationAfter(180, 180));
+        Assert.Equal(90, WordPictureText.RotationAfter(270, 180));
+        Assert.Equal(10, WordPictureText.RotationAfter(0, 730));
+    }
+
+    [Fact]
+    public void Rotated_NamesTheRotation_AndSaysWhenTheWrapChanged()
+    {
+        Assert.Equal("rotated picture \"הכותל בחורף.png\" by 90 degrees (now 90)", WordPictureText.Rotated("הכותל בחורף.png", 90, 90, null));
+        Assert.Equal("rotated picture \"a.png\" by 90 degrees (now 90); wrap changed to square", WordPictureText.Rotated("a.png", 90, 90, "square"));
+        Assert.Equal("rotated picture \"a.png\" by -90 degrees (now 315)", WordPictureText.Rotated("a.png", -90, 315, null));
+        Assert.Equal("rotated picture \"a.png\" by 12.5 degrees (now 12.5)", WordPictureText.Rotated("a.png", 12.5, 12.5, null));
+        Assert.Equal("error: no picture selected or remembered; ask which picture", WordPictureText.NoPictureToRotate);
+    }
+
+    [Fact]
+    public void ParseDegrees_RequiresANonZeroFiniteNumber()
+    {
+        Assert.Equal(90, WordPictureText.ParseDegrees(J("""{"degrees":90}""")).Degrees);
+        Assert.Equal(-90, WordPictureText.ParseDegrees(J("""{"degrees":-90}""")).Degrees);
+        Assert.Equal(12.5, WordPictureText.ParseDegrees(J("""{"degrees":12.5}""")).Degrees);
+        foreach (var bad in new[] { "{}", """{"degrees":0}""", """{"degrees":"90"}""", """{"degrees":null}""", """{"degrees":1e999}""" })
+            Assert.StartsWith("error: degrees is required", WordPictureText.ParseDegrees(J(bad)).Error);
+    }
+
+    [Fact]
+    public async Task RotatePicture_ValidatesBeforeAnyCom_AndRefusesOffWindows()
+    {
+        var tool = new RotatePictureTool();
+        Assert.StartsWith("error: degrees is required", await tool.RunAsync(J("{}"), default));
+        Assert.StartsWith("error: degrees is required", await tool.RunAsync(J("""{"degrees":0}"""), default));
+        if (!OperatingSystem.IsWindows()) Assert.Equal(OfficeCom.WindowsOnly, await tool.RunAsync(J("""{"degrees":90}"""), default));
+    }
+
     // ---- search: picture kind and roots
 
     private sealed class RecordingIndex : IDocumentIndex
@@ -453,7 +495,7 @@ public class WordCopyPictureTests
     {
         var tools = TurnPipeline.BuildTools(ShamashSettings.Load(_ => null, []));
         var names = tools.Select(t => t.Name).ToList();
-        foreach (var n in new[] { "copy_paragraph_start", "copy_paragraph_next", "copy_paragraph_confirm", "copy_paragraph_cancel", "insert_picture", "resize_last_picture", "set_picture_wrap" })
+        foreach (var n in new[] { "copy_paragraph_start", "copy_paragraph_next", "copy_paragraph_confirm", "copy_paragraph_cancel", "insert_picture", "resize_last_picture", "set_picture_wrap", "rotate_picture" })
         {
             Assert.Contains(n, names);
             JsonDocument.Parse(tools.First(t => t.Name == n).InputSchema).Dispose();
@@ -466,7 +508,7 @@ public class WordCopyPictureTests
     {
         var p = ClaudeReplyModel.SystemPrompt;
         foreach (var kept in new[] { "undo_last_edit", "describe_active_document", "close_document", "report_missing_feature", "sort_folder_start" }) Assert.Contains(kept, p);
-        foreach (var added in new[] { "copy_paragraph_start", "copy_paragraph_next", "copy_paragraph_confirm", "copy_paragraph_cancel", "בלי עיצוב", "kind=picture", "insert_picture", "set_picture_wrap", "top_bottom", "resize_last_picture" })
+        foreach (var added in new[] { "copy_paragraph_start", "copy_paragraph_next", "copy_paragraph_confirm", "copy_paragraph_cancel", "בלי עיצוב", "kind=picture", "insert_picture", "set_picture_wrap", "top_bottom", "resize_last_picture", "rotate_picture", "סובבתי את התמונה" })
             Assert.Contains(added, p);
     }
 }

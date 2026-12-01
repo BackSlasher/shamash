@@ -96,6 +96,28 @@ public static class WordPictureText
     public static string Resized(string file, double fromW, double fromH, double toW, double toH) =>
         $"picture \"{file.Replace('"', '\'')}\" resized to {Size(toW, toH)} (was {Size(fromW, fromH)})";
 
+    public const string NoPictureToRotate = "error: no picture selected or remembered; ask which picture";
+
+    public static (double? Degrees, string? Error) ParseDegrees(JsonElement input)
+    {
+        if (input.ValueKind == JsonValueKind.Object && input.TryGetProperty("degrees", out var p) && p.ValueKind == JsonValueKind.Number
+            && p.TryGetDouble(out var d) && double.IsFinite(d) && d != 0)
+            return (d, null);
+        return (null, "error: degrees is required: a non-zero number, positive clockwise (90, -90, 180)");
+    }
+
+    /// <summary>Word's Shape.Rotation after turning a picture that reads <paramref name="current"/> by <paramref name="delta"/>: relative, kept within 0 to 360.</summary>
+    public static double RotationAfter(double current, double delta)
+    {
+        var r = (current + delta) % 360;
+        return r < 0 ? r + 360 : r;
+    }
+
+    /// <summary>The result line: how far it turned, the rotation now, and that the wrap changed when an inline picture had to become a shape to rotate.</summary>
+    public static string Rotated(string file, double degrees, double now, string? wrapChangedTo) =>
+        $"rotated picture \"{file.Replace('"', '\'')}\" by {WordEditText.Num(degrees)} degrees (now {WordEditText.Num(now)})" +
+        (wrapChangedTo is null ? "" : $"; wrap changed to {wrapChangedTo}");
+
     public static string WrapChanged(string file, string was, string now) =>
         was == now ? $"picture \"{file.Replace('"', '\'')}\" already has wrap: {now}" : $"picture \"{file.Replace('"', '\'')}\" wrap: {now} (was {was})";
 }
@@ -321,6 +343,48 @@ public sealed class SetPictureWrapTool(string? statePath = null) : PictureToolBa
     }
 }
 
+public sealed class RotatePictureTool(string? statePath = null) : PictureToolBase(statePath)
+{
+    public override string Name => "rotate_picture";
+    public override string Description =>
+        "Rotates the picture inserted last in this session (or, if none, the picture selected in Word) by degrees, relative to its current rotation: 90 turns it a quarter clockwise, -90 counterclockwise, 180 upside down ('הפוכה'). " +
+        "The picture is never moved or resized. An inline picture must first become a floating one to rotate, and the result says so (wrap changed to ...). Can be undone. If it says no picture is selected or remembered, ask him which picture.";
+    public override string InputSchema => """{"type":"object","properties":{"degrees":{"type":"number","description":"Degrees to turn, clockwise when positive (90, -90, 180 or any other non-zero number)"}},"required":["degrees"]}""";
+
+    protected override string? Validate(JsonElement input) => WordPictureText.ParseDegrees(input).Error;
+
+    [SupportedOSPlatform("windows")]
+    protected override string Execute(JsonElement input, dynamic app, dynamic doc)
+    {
+        var degrees = WordPictureText.ParseDegrees(input).Degrees!.Value;
+        FoundPicture? pic = FoundPicture.Locate((object)app, (object)doc, Store.Load());
+        if (pic is null) return WordPictureText.NoPictureToRotate;
+        try
+        {
+            bool wasInline = pic.Inline;
+            string backup = ActiveWord.Backup(doc);
+            var current = pic;
+            pic = WordDocs.OneUndoStep<FoundPicture>((object)app, "Shamash: rotate picture", () =>
+            {
+                FoundPicture shape = current;
+                if (current.Inline)
+                {
+                    dynamic converted = current.Obj.ConvertToShape();   // InlineShape has no Rotation
+                    current.Release();
+                    converted.Name = "ShamashPicture" + DateTime.Now.Ticks;
+                    shape = new FoundPicture(converted, false, current.File);
+                }
+                shape.Obj.Rotation = (float)WordPictureText.RotationAfter((double)shape.Obj.Rotation, degrees);
+                return shape;
+            });
+            double now = (double)pic.Obj.Rotation;
+            Store.Save(pic.Remember((string)doc.FullName));
+            return WordEditText.Mutation(WordPictureText.Rotated(pic.File, degrees, now, wasInline ? pic.WrapName() : null), ActiveWord.Name(doc), backup);
+        }
+        finally { pic.Release(); }
+    }
+}
+
 public static class WordPictureTools
 {
     public static IEnumerable<IAgentTool> Create(IReadOnlyList<string> documentRoots, IReadOnlyList<string> pictureRoots) =>
@@ -328,5 +392,6 @@ public static class WordPictureTools
         new InsertPictureTool(documentRoots, pictureRoots),
         new ResizeLastPictureTool(),
         new SetPictureWrapTool(),
+        new RotatePictureTool(),
     ];
 }
