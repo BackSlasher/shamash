@@ -8,7 +8,7 @@ them again. The repo ships no PST (see tools/winvm/README.md), so the mail scena
 
 Mail 1, subject "בדיקת קובץ מצורף": body that points at the attachment, a .docx attachment named "חוות דעת בדיקה.docx" (a copy of -Docx).
 Mail 2, subject "בדיקת קובץ מצורף שני": a dummy "tool.exe" attachment (the tool must refuse it by its extension).
-Both get a delivery time of now, so they are the newest in the Inbox. Prints one line, "ERROR: ..." on failure.
+Both are saved now, so Outlook stamps them as received now and they are the newest in the Inbox. Prints one line, "ERROR: ..." on failure.
 Copy the harness folder to ~/vm/shamash-win11/shared/harness/ first.
 #>
 param(
@@ -69,16 +69,17 @@ try {
     $exe = Join-Path $tmp 'tool.exe'
     Set-Content -Path $exe -Value 'not a program'
 
-    # PR_MESSAGE_DELIVERY_TIME: what Outlook shows (and list_recent_mail sorts by) as the received time of an item created by script.
-    $deliveryTime = 'http://schemas.microsoft.com/mapi/proptag/0x0E060040'
     foreach ($spec in @(@($subject1, $docxCopy), @($subject2, $exe))) {
-        $m = $inbox.Items.Add(43)
+        # Inbox.Items.Add(olMailItem) throws "Value does not fall within the expected range" here; a created item
+        # lands in Drafts and is moved into the Inbox after saving.
+        $m = $ol.CreateItem(0)
         $m.Subject = $spec[0]
         $m.Body = $spec[0]
         $null = $m.Attachments.Add($spec[1])
         $m.Save()
-        $m.PropertyAccessor.SetProperty($deliveryTime, [DateTime]::UtcNow)
-        $m.Save()
+        $m = $m.Move($inbox)
+        # PR_MESSAGE_DELIVERY_TIME is read-only once the item exists ("Value does not fall within the expected range"),
+        # so the received time is whatever Outlook stamps at Save (the creation time, i.e. now).
     }
     "seeded 2 test mails" | Set-Content -Encoding UTF8 $out
-} catch { "ERROR: $($_.Exception.Message)" | Set-Content -Encoding UTF8 $out }
+} catch { "ERROR: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" | Set-Content -Encoding UTF8 $out }

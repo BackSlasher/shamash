@@ -7,23 +7,48 @@
   "turns": [
     {
       "say": "מה פתוח עכשיו?",
-      "expect_tools": ["describe_active_document"],
-      "expect_result_prefix": {"describe_active_document": "document: "}
+      "expect_tools": [
+        "describe_active_document"
+      ],
+      "expect_result_prefix": {
+        "describe_active_document": "document: "
+      },
+      "forbid_tools": [
+        "word_view"
+      ]
     },
     {
       "say": "המסמך נראה לי מוזר, תחזיר את וורד למצב רגיל",
-      "expect_tools": ["word_view"],
-      "forbid_tools": ["set_track_changes", "set_paragraph_spacing", "insert_text_at_cursor", "add_footnote", "undo_last_edit"],
-      "expect_result_prefix": {"word_view": "view: Print Layout; zoom: 100% (was Web Layout, 50%)"}
+      "expect_tools": [
+        "word_view"
+      ],
+      "forbid_tools": [
+        "set_track_changes",
+        "set_paragraph_spacing",
+        "insert_text_at_cursor",
+        "add_footnote",
+        "undo_last_edit"
+      ],
+      "expect_result_prefix": {
+        "word_view": "view: Print Layout; zoom: 100% (was Web Layout, 50%)"
+      }
     },
     {
       "say": "תסגור את המסמך בלי לשמור",
-      "expect_tools": ["close_document"]
+      "expect_tools": [
+        "close_document"
+      ]
     }
   ],
   "expect_state": [
-    {"ps": "(Get-Process WINWORD -ErrorAction SilentlyContinue | Measure-Object).Count", "equals": "0"},
-    {"ps": "(Get-FileHash \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה.docx\").Hash -eq (Get-FileHash \"\\\\host.lan\\Data\\seed\\מאמרים\\מאמר על ירושלים - לעריכה.docx\").Hash", "equals": "True"}
+    {
+      "ps": "(Get-Process WINWORD -ErrorAction SilentlyContinue | Measure-Object).Count",
+      "equals": "0"
+    },
+    {
+      "ps": "(Get-FileHash \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה.docx\").Hash -eq (Get-FileHash \"\\\\host.lan\\Data\\seed\\מאמרים\\מאמר על ירושלים - לעריכה.docx\").Hash",
+      "equals": "True"
+    }
   ],
   "teardown": [
     "Get-Process WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }",
