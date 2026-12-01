@@ -292,6 +292,41 @@ Done when: with the pane up, the reply mentions it; "לסגור" removes it and 
 Owner note (2026-11-28): the agent session left Word open with the recovery pane; special-case it ("you have files pending, should we recover them?").
 VM run (2026-11-28, 0.1.25 with the keyboard answer): the keep-files question (UI Automation cannot read it) is answered by the tool with Alt+Y, Enter: `close` gave `recovery pane closed (UI Automation; Word asked whether to keep the recovered files; answered Yes (keyboard: Alt+Y, Enter)); verified: not shown; autosaved files left untouched: 2`, no question or pane left on screen, both `.asd` files survived; after Quit(0) and a restart the Start screen offer returned, `check` and `open` passed.
 
+### Reported from his PC on the first day (2026-12-01)
+
+### Open or focus a program                              status: backlog
+Ask: "פתח לי את האאוטלוק", "תפתח את וורד"
+Also phrased as: "תביא לי את האאוטלוק", "איפה האאוטלוק?"
+What should happen: a tool that starts a named program (Outlook, Word, Explorer, the PDF viewer) or brings its existing window to the front (same focus workaround as "Bring a document to the front"). The model answered "I cannot open the Outlook window yet" and logged a missing feature; a minute later Outlook was already open and it described where to click instead.
+Touches: the program's window; starts it if not running.
+Must never: open a second Outlook instance; start anything not on a short allowlist.
+Spoken result: "האאוטלוק מולך".
+Confirmation needed: none.
+Seed data for the VM: Outlook closed, then Outlook open behind Word.
+Done when: both cases end with the program's window active.
+
+### Read a mail attachment                               status: backlog
+Ask: "מה חוות הדעת שבמייל?", "תקרא לי את הקובץ שמצורף למייל"
+Also phrased as: "מה כתוב בקובץ ששלחו לי?"
+What should happen: `read_mail` lists the attachments with ids; a tool saves a chosen attachment to a fixed folder under Documents (never overwriting, `(2)` suffix) and returns the path so the document tools can read or open it. The first day he asked for an opinion that was a .docx attached to an email; the model could only report that attachments are out of reach, and he opened it by hand.
+Touches: Outlook (read), one new file under Documents.
+Must never: run an attachment; save outside the folder; delete the mail.
+Spoken result: "שמרתי את הקובץ המצורף ואני קורא אותו".
+Confirmation needed: none for .docx/.pdf/.txt; anything else is refused with a plain explanation.
+Seed data for the VM: a mail with a .docx and a .pdf attached in the private PST fixture.
+Done when: the attachment's content is read aloud and the saved copy sits under Documents.
+
+### Change Word's view                                   status: backlog
+Ask: "תחזיר את וורד למצב רגיל", "המסמך נראה מוזר"
+Also phrased as: "וורד נראה אחרת", "איך חוזרים לעמוד הרגיל?"
+What should happen: he moved from Print Layout to Read Mode by accident (a stray click or the status-bar view buttons) and could not get back. A tool sets the active window's view (`ActiveWindow.View.Type = wdPrintView`, leaving Read Mode first with `ActiveWindow.View.ReadingLayout = False`), reports the current view, and optionally zoom (`View.Zoom.Percentage`). `describe_active_document` should mention the view when it is not Print Layout so the model notices without being asked.
+Touches: the Word window's view only.
+Must never: change the document.
+Spoken result: "החזרתי את וורד לתצוגה הרגילה".
+Confirmation needed: none.
+Seed data for the VM: a document open in Read Mode, another in Web Layout at 50% zoom.
+Done when: both return to Print Layout at 100% and the description names the view.
+
 ### Phone feedback and test tooling
 
 ### Phone: show what is happening                       status: built (seen on the emulator: listening / thinking / idle states; owner to judge)
