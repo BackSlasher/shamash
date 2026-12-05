@@ -3,7 +3,7 @@ package net.backslasher.shamash.core
 enum class ShamashState { IDLE, LISTENING, WORKING, SPEAKING, ERROR }
 
 /** Rough classification so the UI can pick a short Hebrew line. */
-enum class ErrorKind { NONE, NO_NETWORK, TOO_LONG, MICROPHONE, GENERIC }
+enum class ErrorKind { NONE, NO_NETWORK, TOO_LONG, MICROPHONE, NOTHING_HEARD, GENERIC }
 
 /** Everything the UI needs to render; the UI holds no other state. */
 data class ScreenModel(

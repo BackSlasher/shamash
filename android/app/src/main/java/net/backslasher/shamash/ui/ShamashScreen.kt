@@ -312,6 +312,7 @@ private fun ErrorContent(model: ScreenModel) {
         ErrorKind.NO_NETWORK -> "אין חיבור"
         ErrorKind.TOO_LONG -> "זה לוקח יותר מדי זמן"
         ErrorKind.MICROPHONE -> "אין גישה למיקרופון"
+        ErrorKind.NOTHING_HEARD -> "לא שמעתי, נסה שוב"
         else -> "משהו השתבש"
     }
     Column(Modifier.padding(horizontal = 32.dp), horizontalAlignment = Alignment.End) {

@@ -55,6 +55,7 @@ class SessionControllerTest {
         val events = mutableListOf<String>()
         override fun start() { events += "start" }
         override fun stop() { events += "stop" }
+        override fun nothingHeard() { events += "nothingHeard" }
     }
 
     private class Env(
@@ -346,8 +347,40 @@ class SessionControllerTest {
         val e = env(transcriber = FakeTranscriber(batchText = ""), replyProvider = rp)
         listenAndStop(e)
         advanceTimeBy(500); runCurrent()
+        assertEquals(ShamashState.ERROR, e.state)
+        assertEquals(ErrorKind.NOTHING_HEARD, e.controller.model.value.errorKind)
+        assertEquals(listOf("start", "stop", "nothingHeard"), e.cues.events)
+        advanceTimeBy(3_000); runCurrent()
         assertEquals(ShamashState.IDLE, e.state)
         assertEquals("", e.controller.model.value.transcript)
+    }
+
+    @Test
+    fun doubleTapInLinkModeAlsoSaysNothingHeard() = runTest {
+        val rp = FakeReplyProvider(replyDelayMs = 10)
+        val e = env(transcriber = FakeTranscriber(failBatch = true), replyProvider = rp)
+        e.controller.onTap()
+        advanceTimeBy(300); runCurrent()
+        e.controller.onTap()
+        advanceTimeBy(1_500); runCurrent()
+        assertEquals(ShamashState.ERROR, e.state)
+        assertEquals(ErrorKind.NOTHING_HEARD, e.controller.model.value.errorKind)
+        assertTrue("nothingHeard" in e.cues.events)
+        advanceTimeBy(3_000); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+    }
+
+    @Test
+    fun tapDuringNothingHeardClearsItAndANewTurnIsNotDisturbed() = runTest {
+        val e = env(transcriber = FakeTranscriber(batchText = ""), replyProvider = FakeReplyProvider(replyDelayMs = 10))
+        listenAndStop(e)
+        advanceTimeBy(500); runCurrent()
+        assertEquals(ShamashState.ERROR, e.state)
+        e.controller.onTap()
+        assertEquals(ShamashState.IDLE, e.state)
+        e.controller.onTap()
+        advanceTimeBy(3_000); runCurrent()
+        assertEquals(ShamashState.LISTENING, e.state)
     }
 
     @Test

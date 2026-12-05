@@ -3,18 +3,24 @@ package net.backslasher.shamash.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.sin
+import net.backslasher.shamash.R
 
 /** Start/stop feedback. Implementations must never throw and never block the caller. */
 interface Cues {
     fun start()
     fun stop()
+
+    /** Says "לא שמעתי, נסה שוב" (bundled clip) when a turn came back with an empty transcript. */
+    fun nothingHeard() = Unit
 }
 
 object NoCues : Cues {
@@ -41,6 +47,22 @@ class AndroidCues(context: Context) : Cues {
     override fun stop() {
         buzz(70)
         play { stopTone }
+    }
+
+    override fun nothingHeard() {
+        try {
+            val p = MediaPlayer.create(
+                appContext, R.raw.nothing_heard,
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                AudioManager.AUDIO_SESSION_ID_GENERATE,
+            ) ?: return
+            p.isLooping = false
+            p.setOnCompletionListener { it.release() }
+            p.setOnErrorListener { mp, _, _ -> mp.release(); true }
+            p.start()
+        } catch (_: Exception) {
+            // the text on screen is enough
+        }
     }
 
     private fun play(samples: () -> ShortArray) {

@@ -71,6 +71,7 @@ class SessionController(
     private var sessionJob: Job? = null
     private var stopSignal: CompletableDeferred<Unit>? = null
     private var speakJob: Job? = null
+    private var errorTimer: Job? = null
     @Volatile private var replyInFlight = false
 
     // ---- input ----
@@ -160,6 +161,7 @@ class SessionController(
     private fun startSession() {
         if (sessionJob?.isActive == true) return // double-tap guard
         lastReply = ""
+        errorTimer?.cancel()
         setModel(ShamashState.WORKING, "") // synchronously, so a second tap is ignored
         val signal = CompletableDeferred<Unit>()
         stopSignal = signal
@@ -407,7 +409,15 @@ class SessionController(
             throw e
         } catch (_: Exception) {
         }
-        setModel(ShamashState.IDLE, "", isFinal = false)
+        // Say it and show it for a moment, then back to the idle button.
+        fail("Nothing heard", ErrorKind.NOTHING_HEARD)
+        cues.nothingHeard()
+        errorTimer?.cancel()
+        errorTimer = scope.launch {
+            delay(NOTHING_HEARD_SHOWN_MS)
+            val m = _model.value
+            if (m.state == ShamashState.ERROR && m.errorKind == ErrorKind.NOTHING_HEARD) _model.value = idleModel()
+        }
     }
 
     /** Link mode: transcript shown, wait for the PC's reply text, then its audio. */
@@ -474,6 +484,7 @@ class SessionController(
 
     private companion object {
         const val SKIP_STREAM_MS = 200
+        const val NOTHING_HEARD_SHOWN_MS = 3_000L
     }
 
     private fun describe(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
