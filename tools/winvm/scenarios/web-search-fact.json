@@ -1,0 +1,23 @@
+{
+  "name": "web-search-fact",
+  "setup": [],
+  "turns": [
+    {
+      "say": "מה פורסם בחודש האחרון על טביעות חותם למלך?",
+      "expect_tools": [
+        "web_search"
+      ],
+      "expect_reply_contains": [
+        "בדקתי"
+      ],
+      "forbid_tools": [
+        "search_documents",
+        "read_document",
+        "report_missing_feature"
+      ],
+      "max_total_ms": 45000
+    }
+  ],
+  "expect_state": [],
+  "teardown": []
+}

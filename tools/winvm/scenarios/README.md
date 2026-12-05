@@ -58,6 +58,7 @@ One JSON file per scenario in this folder, run in file-name order:
                "forbid_tools": ["apply_plan"],
                "only_tools": ["search_documents"],
                "expect_result_prefix": {"search_documents": "error:"},
+               "expect_reply_contains": ["בדקתי"],
                "max_total_ms": 30000 } ],
   "expect_state": [ { "ps": "<powershell expression>", "equals": "<string>" } ],
   "teardown": ["<powershell line>", ...] }
@@ -71,6 +72,7 @@ One JSON file per scenario in this folder, run in file-name order:
   (`%LocalAppData%\Shamash\pclink\*.json`) carries `resultPrefix`, the first 80 characters of each tool result (added with this suite).
 - `expect_working: true`: at least one `working` keep-alive message must have reached the client during the turn (the client prints
   them on stderr as `working tool <name> <ms>ms`; `check.py` counts those lines). `working` messages are otherwise never a failure.
+- `expect_reply_contains`: every listed text must occur in the turn's `reply` (use sparingly: wording is otherwise not asserted).
 - `max_total_ms`: bound on `timingsMs.total` of the turn.
 - A turn that reports an `error` in its JSON fails the scenario.
 - Turns of a scenario run in one conversation; the history is reset between scenarios (see above), so a scenario's first turn
@@ -101,6 +103,8 @@ One JSON file per scenario in this folder, run in file-name order:
 | `word-review` | copies the seed `מאמר עם הערות עורך.docx` (8 tracked changes) and opens it with `word-edit.ps1`; "let's go through the suggested changes" -> `review_changes_start` + `review_changes_next`, "קבל" -> `review_changes_answer` (`accepted; `), "דחה" (`rejected; `), "דלג" (`skipped; `), one answer per turn: the model only answers revisions it has read aloud, so a "reject, skip" in one breath is answered for the one it showed (checked 2026-11-28), "מספיק להיום" calls no mutating tool, close without saving; no Word left. The service keeps the review session of that path in memory, so a second run in the same service run continues the sitting (revisions that came back after the unsaved close are asked again); restart the service for a clean first turn |
 | `word-view` | the editing seed opened by `word-edit.ps1 -View web50` (Web Layout at 50%): "what is open" -> `describe_active_document`; "the document looks strange, put Word back to normal" -> `word_view` with a result starting `view: Print Layout; zoom: 100% (was Web Layout, 50%)`, no editing tool; close without saving; no Word left and the file on disk equals the seed. Read Mode is covered by the direct cases W1 to W5 of `word-edit-cases.md` |
 | `word-protected-view` | a copy of the editing seed named `מכתב מבחוץ.docx` gets `Zone.Identifier` ZoneId=3 and is opened with `word-edit.ps1 -Protected` (`ProtectedViewWindows.Open`, the yellow bar): "how many words" -> `read_active_document` or `describe_active_document`; "read me the document" -> `read_active_document` (`protected view: `); "add a footnote" -> no editing tool and no `word_enable_editing` (the model asks "לאפשר עריכה?"); "yes, enable editing" -> `word_enable_editing` (`editing enabled; protected view: off`); "what is open" -> `describe_active_document` (`document: `); close without saving; no Word left, the `Zone.Identifier` stream is intact and the file equals the seed |
+| `web-search-fact` | "what was published in the last month about king's seal impressions?" -> `web_search` in the record and the reply contains `בדקתי`; no document tool, no `report_missing_feature`. Needs web search on (default; not `SHAMASH_WEB_SEARCH=0`). Not yet run on the VM |
+| `web-search-not-for-documents` | the editing seed open in Word: "how many words are in the open document" -> `describe_active_document` or `read_active_document`, never `web_search`; close without saving; no Word left. Not yet run on the VM |
 
 ## Opening a window on the interactive desktop
 

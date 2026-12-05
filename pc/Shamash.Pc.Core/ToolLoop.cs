@@ -35,15 +35,16 @@ public sealed record ToolCallRecord(string Name, string Input, long Ms, int Resu
 public sealed record ToolUseRequest(string Id, string Name, JsonElement Input);
 
 /// <summary>One model response: the text and the tool calls it asked for. Raw is the provider's own content, handed back to the conversation.</summary>
-public sealed record ModelStep(string Text, IReadOnlyList<ToolUseRequest> ToolUses, object? Raw = null, LlmUsage? Usage = null);
+/// <remarks>Searches are the server-side web searches the API ran inside this response (nothing for the client to execute); the loop copies them into the turn record.</remarks>
+public sealed record ModelStep(string Text, IReadOnlyList<ToolUseRequest> ToolUses, object? Raw = null, LlmUsage? Usage = null, IReadOnlyList<ToolCallRecord>? Searches = null);
 
-/// <summary>Token counts of one or more model calls (Anthropic usage: input excludes cached tokens).</summary>
-public sealed record LlmUsage(int Calls, long Input, long CacheWrite, long CacheRead, long Output)
+/// <summary>Token counts of one or more model calls (Anthropic usage: input excludes cached tokens). WebSearches is usage.server_tool_use.web_search_requests.</summary>
+public sealed record LlmUsage(int Calls, long Input, long CacheWrite, long CacheRead, long Output, int WebSearches = 0)
 {
     public static readonly LlmUsage Zero = new(0, 0, 0, 0, 0);
     public static LlmUsage operator +(LlmUsage a, LlmUsage b) =>
-        new(a.Calls + b.Calls, a.Input + b.Input, a.CacheWrite + b.CacheWrite, a.CacheRead + b.CacheRead, a.Output + b.Output);
-    public override string ToString() => $"calls={Calls} input={Input} cacheWrite={CacheWrite} cacheRead={CacheRead} output={Output}";
+        new(a.Calls + b.Calls, a.Input + b.Input, a.CacheWrite + b.CacheWrite, a.CacheRead + b.CacheRead, a.Output + b.Output, a.WebSearches + b.WebSearches);
+    public override string ToString() => $"calls={Calls} input={Input} cacheWrite={CacheWrite} cacheRead={CacheRead} output={Output} webSearches={WebSearches}";
 }
 
 /// <summary>
@@ -101,6 +102,7 @@ public static class ToolLoop
         ModelStep retry;
         using (TurnActivity.Enter("llm")) retry = await conversation.NextAsync(false, ct);
         UsageScope.Record(retry.Usage);
+        RecordSearches(retry, calls, log);
         return retry.Text;
     }
 
@@ -113,6 +115,7 @@ public static class ToolLoop
             ModelStep step;
             using (TurnActivity.Enter("llm")) step = await conversation.NextAsync(tools.Count > 0, ct);
             UsageScope.Record(step.Usage);
+            RecordSearches(step, calls, log);
             if (step.ToolUses.Count == 0 || tools.Count == 0) return step.Text;
 
             var results = new List<(string, ToolResult)>();
@@ -128,7 +131,22 @@ public static class ToolLoop
         ModelStep last;
         using (TurnActivity.Enter("llm")) last = await conversation.NextAsync(false, ct);
         UsageScope.Record(last.Usage);
+        RecordSearches(last, calls, log);
         return last.Text;
+    }
+
+    /// <summary>Server-side searches show in the turn record like tool calls; one log line each.</summary>
+    private static void RecordSearches(ModelStep step, List<ToolCallRecord> calls, ILogger? log)
+    {
+        if (step.Searches is not { Count: > 0 } searches) return;
+        foreach (var s in searches)
+        {
+            calls.Add(s);
+            string query;
+            try { using var d = JsonDocument.Parse(s.Input); query = d.RootElement.TryGetProperty("query", out var q) ? q.GetString() ?? "" : ""; }
+            catch (JsonException) { query = ""; }
+            log?.LogInformation("search: \"{Query}\"", query);
+        }
     }
 
     private static async Task<ToolResult> RunOneAsync(ToolUseRequest use, IReadOnlyList<IAgentTool> tools,

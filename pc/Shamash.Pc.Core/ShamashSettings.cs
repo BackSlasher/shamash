@@ -42,6 +42,9 @@ public sealed record ShamashSettings(
     /// <summary>Link token override (docs/link-protocol.md). Never logged. Env SHAMASH_LINK_TOKEN, config key linkToken; unset means one is generated into link.json.</summary>
     public string? LinkToken { get; init; }
 
+    /// <summary>Anthropic server-side web search for fact questions, default on. Env SHAMASH_WEB_SEARCH=0 turns it off, config key webSearch.</summary>
+    public bool WebSearch { get; init; } = true;
+
     /// <summary>Test aid: allow a conversation hello to carry "text" instead of audio. Default false.</summary>
     public bool AllowTextTurns { get; init; }
 
@@ -105,16 +108,18 @@ public sealed record ShamashSettings(
             HomeEnrolToken = Pick("SHAMASH_HOME_ENROL_TOKEN", "homeEnrolToken"),
             HomeHeartbeatMinutes = int.TryParse(Pick("SHAMASH_HOME_HEARTBEAT_MINUTES", "homeHeartbeatMinutes"), out var hb) && hb > 0 ? hb : 5,
             LinkToken = Pick("SHAMASH_LINK_TOKEN", "linkToken"),
+            WebSearch = PickBool(getEnv("SHAMASH_WEB_SEARCH"), file, "webSearch", true),
             AllowTextTurns = PickBool(getEnv("SHAMASH_ALLOW_TEXT_TURNS"), file, "allowTextTurns"),
         };
         doc?.Dispose();
         return s;
     }
 
-    private static bool PickBool(string? env, JsonElement? file, string key)
+    private static bool PickBool(string? env, JsonElement? file, string key, bool fallback = false)
     {
         if (!string.IsNullOrWhiteSpace(env)) return env.Trim() is "1" or "true" or "True" or "TRUE";
-        return file is { } f && f.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.True;
+        if (file is { } f && f.TryGetProperty(key, out var p) && p.ValueKind is JsonValueKind.True or JsonValueKind.False) return p.ValueKind == JsonValueKind.True;
+        return fallback;
     }
 
     private static List<string> PickRoots(string? env, JsonElement? file, string key = "documentRoots",

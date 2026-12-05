@@ -95,7 +95,7 @@ public sealed class TurnResult
         ttsBytes = TtsBytes,
         error = ErrorStage is null ? null : new { stage = ErrorStage, message = ErrorMessage },
         toolCalls = ToolCalls.Select(c => new { name = c.Name, input = c.Input, ms = c.Ms, resultChars = c.ResultChars, resultPrefix = c.ResultPrefix, imageBytes = c.ImageBytes }),
-        usage = new { calls = Usage.Calls, input = Usage.Input, cacheWrite = Usage.CacheWrite, cacheRead = Usage.CacheRead, output = Usage.Output },
+        usage = new { calls = Usage.Calls, input = Usage.Input, cacheWrite = Usage.CacheWrite, cacheRead = Usage.CacheRead, output = Usage.Output, webSearches = Usage.WebSearches },
         cancelledAt = CancelledAt,
         done = Done,
     }, new JsonSerializerOptions(TurnJson.Options) { WriteIndented = true });
@@ -139,7 +139,7 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
         var tools = BuildTools(settings, desktop, log);
         IReplyModel llm = settings.UseEchoLlm
             ? new EchoReplyModel()
-            : new ClaudeReplyModel(settings.AnthropicApiKey, settings.ClaudeModel, tools, log);
+            : new ClaudeReplyModel(settings.AnthropicApiKey, settings.ClaudeModel, tools, log, settings.WebSearch);
         return new TurnPipeline(
             new ElevenLabsSpeechToText(http, settings.ElevenLabsKey),
             llm,
@@ -344,7 +344,7 @@ public sealed class EchoReplyModel : IReplyModel
     public Task<string> ReplyAsync(IReadOnlyList<ChatTurn> history, string userText, CancellationToken ct) => Task.FromResult(userText);
 }
 
-public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList<IAgentTool>? tools = null, ILogger? log = null) : IToolReplyModel
+public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList<IAgentTool>? tools = null, ILogger? log = null, bool webSearch = false) : IToolReplyModel
 {
     public const string SystemPrompt =
         "אתה שַׁמָּשׁ, עוזר קולי לאדם מבוגר, איש אקדמיה דובר עברית. ענה תמיד בעברית, במשפט אחד עד שלושה, בשפה מדוברת וברורה. התשובה מוקראת בקול, לכן בלי רשימות, בלי סימני עיצוב, בלי אימוג'י ובלי קישורים. אם לא הבנת, שאל שאלה קצרה. " +
@@ -362,9 +362,22 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         "כשהוא מבקש לפתוח את Outlook, את Word או תיקייה (\"פתח לי את האאוטלוק\", \"תפתח את וורד\", \"פתח לי את התיקייה של התמונות\") או שואל איפה הם, קרא ל-open_program עם program=outlook, word או explorer (ל-explorer אפשר גם folder), ואמור במשפט קצר שהתוכנה מולו, למשל \"האאוטלוק מולך\"; אם התוצאה היא started בלי חלון, אמור שהתוכנה נפתחת ויקח לה רגע. כדי לפתוח מסמך השתמש ב-open_file. " +
         "ההודעות ב-Outlook יכולות לכלול קבצים מצורפים, ו-read_mail מונה אותם. כשהוא שואל על משהו שכתוב בקובץ מצורף (\"מה חוות הדעת שבמייל?\"), קרא ל-save_attachment עם מספר הקובץ ואז ל-read_document עם הנתיב שחזר, ואמור \"שמרתי את הקובץ המצורף ואני קורא אותו\" ואז סכם. אם יש כמה קבצים מצורפים ולא ברור איזה, שאל. אם הכלי אומר שסוג הקובץ לא נתמך, אמור לו בפשטות שאת הקובץ הזה אי אפשר לקרוא. לעולם אל תריץ קובץ מצורף ואל תמחק הודעות. " +
         "אם ביקשו ממך משהו שאף כלי לא יודע לעשות, קרא ל-report_missing_feature עם הבקשה במילים שלו, ואז אמור בקצרה שאת זה אתה עוד לא יודע לעשות ושהבקשה נרשמה. " +
-        "אם הוא מתאר משהו על המסך שהוא לא מבין (חלון שנפתח, שאלה שהמחשב שואל), או שכלי נכשל בלי סיבה ברורה, קרא ל-look_at_screen ואם צריך גם ל-describe_window, ואמור לו בפשטות מה יש על המסך ומה אפשר לעשות. כדי לצאת ממצב כזה עדיף לסגור את החלון (close_window) או ללחוץ על ביטול או לא, מאשר ללחוץ על אישור. אל תלחץ על כפתור שמאשר, מסכים, קונה, מוחק או שולח משהו בלי שהוא אמר כן בבירור. בכלי החלונות הכלליים (list_windows, describe_window, click_control, close_window, press_key) אתה משתמש רק במצבים לא צפויים, לא בשביל Word או Outlook שיש להם כלים משלהם. כששואלים אותך מה כתוב או מה רואים בתמונה, על המסך, בחלון או כאן (בתמונה, על המסך, בחלון, כאן, מה כתוב פה), קרא קודם ל-look_at_screen וקרא מה שצילום המסך מראה; אם התמונה על המסך אבל אין בה טקסט או שהוא קטן מדי לקריאה, אמור זאת בפשטות (\"אני לא רואה טקסט בתמונה\" או \"הכתב קטן מדי בשבילי\") ואל תקרא ל-report_missing_feature, כי הוא רק לבקשות שאף כלי לא יכול לשרת ולא למה שצילום המסך מראה או לא מראה; לעולם אל תענה מהזיכרון על מה שיש בתמונה.";
+        "אם הוא מתאר משהו על המסך שהוא לא מבין (חלון שנפתח, שאלה שהמחשב שואל), או שכלי נכשל בלי סיבה ברורה, קרא ל-look_at_screen ואם צריך גם ל-describe_window, ואמור לו בפשטות מה יש על המסך ומה אפשר לעשות. כדי לצאת ממצב כזה עדיף לסגור את החלון (close_window) או ללחוץ על ביטול או לא, מאשר ללחוץ על אישור. אל תלחץ על כפתור שמאשר, מסכים, קונה, מוחק או שולח משהו בלי שהוא אמר כן בבירור. בכלי החלונות הכלליים (list_windows, describe_window, click_control, close_window, press_key) אתה משתמש רק במצבים לא צפויים, לא בשביל Word או Outlook שיש להם כלים משלהם. כששואלים אותך מה כתוב או מה רואים בתמונה, על המסך, בחלון או כאן (בתמונה, על המסך, בחלון, כאן, מה כתוב פה), קרא קודם ל-look_at_screen וקרא מה שצילום המסך מראה; אם התמונה על המסך אבל אין בה טקסט או שהוא קטן מדי לקריאה, אמור זאת בפשטות (\"אני לא רואה טקסט בתמונה\" או \"הכתב קטן מדי בשבילי\") ואל תקרא ל-report_missing_feature, כי הוא רק לבקשות שאף כלי לא יכול לשרת ולא למה שצילום המסך מראה או לא מראה; לעולם אל תענה מהזיכרון על מה שיש בתמונה. " +
+        "השעה והתאריך הנוכחיים כתובים בשורה האחרונה של ההנחיות האלה; על \"מה השעה\", \"איזה יום היום\" ו\"מה התאריך\" ענה מהם בלי כלי ובלי לנחש, בשפה מדוברת (\"השעה שבע ורבע בערב\").";
+
+    /// <summary>Added to the system prompt only while web search is on (settings webSearch, env SHAMASH_WEB_SEARCH=0 turns it off).</summary>
+    public const string WebSearchRule =
+        " יש לך חיפוש באינטרנט. השתמש בו רק לעובדה שאתה לא בטוח בה, לאירוע עדכני, או כשהוא מבקש שתבדוק; לא יותר משני חיפושים לשאלה. לעולם אל תחפש באינטרנט על המסמכים או על המייל שלו, הם על המחשב וקוראים אותם בכלים, ולעולם אל תשלח לחיפוש טקסט מהם. כשחיפשת, התחל את התשובה במילה \"בדקתי\" וענה באותו סגנון קצר ומדובר; לעולם אל תקריא כתובות אתרים או שמות אתרים.";
+
+    private static readonly string[] HebrewDays = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+    private static readonly string[] HebrewMonths = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+
+    /// <summary>"עכשיו יום רביעי, 5 בדצמבר 2026, 18:40 (שעון ישראל)": local time rounded down to the minute, 24 h clock.</summary>
+    public static string TimeLine(DateTime local) =>
+        $"עכשיו יום {HebrewDays[(int)local.DayOfWeek]}, {local.Day} ב{HebrewMonths[local.Month - 1]} {local.Year}, {local:HH:mm} (שעון ישראל)";
 
     public const int MaxTokens = 1024;
+    public const int WebSearchMaxUses = 2;
     public const int MaxHistoryTurns = 40;
 
     private AnthropicClient? _client;
@@ -383,7 +396,7 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
                 ? new UserMessageParam { Content = t.Text }
                 : new AssistantMessageParam { Content = t.Text });
         messages.Add(new UserMessageParam { Content = userText });
-        var conversation = new SdkConversation(_client, model, _tools, messages);
+        var conversation = new SdkConversation(_client, model, _tools, messages, webSearch);
         return await ToolLoop.RunAsync(conversation, _tools, toolCalls, log, ct);
     }
 
@@ -391,9 +404,11 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
     /// Tool definitions with a cache breakpoint on the last one: the prefix (all tools) is identical on every call, so the
     /// API serves it from the prompt cache. Request order is tools, system, messages; nothing dynamic precedes the breakpoints.
     /// </summary>
-    public static List<ToolUnion> BuildToolDefs(IReadOnlyList<IAgentTool> tools)
+    public static List<ToolUnion> BuildToolDefs(IReadOnlyList<IAgentTool> tools, bool webSearch = false)
     {
+        // The server-side search tool goes first so the cache breakpoint stays on the last client tool.
         var defs = new List<ToolUnion>();
+        if (webSearch) defs.Add(new WebSearchTool20260209 { MaxUses = WebSearchMaxUses });
         for (var i = 0; i < tools.Count; i++)
         {
             var d = SdkConversation.ToDefinition(tools[i]);
@@ -402,14 +417,20 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         return defs;
     }
 
-    /// <summary>The request for one model call. The system prompt is a text block carrying a cache breakpoint (cached after the tools).</summary>
-    public static MessageCreateParams BuildParams(string model, string systemPrompt, List<ToolUnion> toolDefs, List<MessageParam> messages, bool withTools)
+    /// <summary>
+    /// The request for one model call. The system prompt is a text block carrying a cache breakpoint (cached after the tools).
+    /// <paramref name="timeLine"/> is a second system block WITHOUT a breakpoint, placed last: it changes every minute, so
+    /// everything before it (tools, long static prompt) stays prefix-cacheable.
+    /// </summary>
+    public static MessageCreateParams BuildParams(string model, string systemPrompt, List<ToolUnion> toolDefs, List<MessageParam> messages, bool withTools, string? timeLine = null)
     {
+        var system = new List<TextBlockParam> { new() { Text = systemPrompt, CacheControl = new CacheControlEphemeral() } };
+        if (!string.IsNullOrEmpty(timeLine)) system.Add(new TextBlockParam { Text = timeLine });
         var p = new MessageCreateParams
         {
             Model = model,
             MaxTokens = MaxTokens,
-            System = new List<TextBlockParam> { new() { Text = systemPrompt, CacheControl = new CacheControlEphemeral() } },
+            System = system,
             Messages = messages,
             OutputConfig = new() { Effort = Effort.Low },
         };
@@ -444,28 +465,52 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         _ => MediaType.ImagePng,
     };
 
-    /// <summary>The Anthropic SDK side of the tool loop: Messages.Create, content echo, tool_result turns.</summary>
-    private sealed class SdkConversation(AnthropicClient client, string model, IReadOnlyList<IAgentTool> tools, List<MessageParam> messages) : IToolConversation
+    /// <summary>
+    /// Splits a response: the text, the client tool calls to run, and the server-side web searches the API already ran
+    /// (server_tool_use + web_search_tool_result; nothing to execute, never in the tool list). Citations on text blocks are ignored.
+    /// </summary>
+    public static (string Text, List<ToolUseRequest> Uses, List<ToolCallRecord> Searches) ParseContent(IEnumerable<ContentBlock> content)
     {
-        private readonly List<ToolUnion> _toolDefs = BuildToolDefs(tools);
+        var sb = new StringBuilder();
+        var uses = new List<ToolUseRequest>();
+        var queries = new List<(string Id, string Query)>();
+        var resultChars = new Dictionary<string, int>();
+        foreach (var block in content)
+        {
+            if (block.TryPickText(out TextBlock? t) && t is not null) sb.Append(t.Text);
+            else if (block.TryPickToolUse(out ToolUseBlock? u) && u is not null)
+                uses.Add(new ToolUseRequest(u.ID, u.Name, JsonSerializer.SerializeToElement(u.Input)));
+            else if (block.TryPickServerToolUse(out ServerToolUseBlock? s) && s is not null)
+            {
+                var q = s.Input.TryGetValue("query", out var qe) && qe.ValueKind == JsonValueKind.String ? qe.GetString() ?? "" : "";
+                queries.Add((s.ID, q));
+            }
+            else if (block.TryPickWebSearchToolResult(out WebSearchToolResultBlock? r) && r is not null)
+                resultChars[r.ToolUseID] = JsonSerializer.Serialize(r.Content).Length;
+        }
+        var searches = queries.Select(x => new ToolCallRecord("web_search",
+            new JsonObject { ["query"] = x.Query }.ToJsonString(TurnJson.Options), 0,
+            resultChars.GetValueOrDefault(x.Id))).ToList();
+        return (sb.ToString(), uses, searches);
+    }
+
+    /// <summary>The Anthropic SDK side of the tool loop: Messages.Create, content echo, tool_result turns.</summary>
+    private sealed class SdkConversation(AnthropicClient client, string model, IReadOnlyList<IAgentTool> tools, List<MessageParam> messages, bool webSearch) : IToolConversation
+    {
+        private readonly List<ToolUnion> _toolDefs = BuildToolDefs(tools, webSearch);
+        private readonly string _system = webSearch ? SystemPrompt + WebSearchRule : SystemPrompt;
 
         public async Task<ModelStep> NextAsync(bool withTools, CancellationToken ct)
         {
-            var p = BuildParams(model, SystemPrompt, _toolDefs, messages, withTools);
+            var p = BuildParams(model, _system, _toolDefs, messages, withTools, TimeLine(DateTime.Now));
             var response = await client.Messages.Create(p, cancellationToken: ct);
             if (response.StopReason == StopReason.Refusal)
                 throw new StageException("llm", "the model refused to answer");
-            var sb = new StringBuilder();
-            var uses = new List<ToolUseRequest>();
-            foreach (var block in response.Content)
-            {
-                if (block.TryPickText(out TextBlock? t) && t is not null) sb.Append(t.Text);
-                else if (block.TryPickToolUse(out ToolUseBlock? u) && u is not null)
-                    uses.Add(new ToolUseRequest(u.ID, u.Name, JsonSerializer.SerializeToElement(u.Input)));
-            }
+            var (text, uses, searches) = ParseContent(response.Content);
             var ru = response.Usage;
-            var usage = new LlmUsage(1, ru.InputTokens, ru.CacheCreationInputTokens ?? 0, ru.CacheReadInputTokens ?? 0, ru.OutputTokens);
-            return new ModelStep(sb.ToString(), uses, response.Content, usage);
+            var usage = new LlmUsage(1, ru.InputTokens, ru.CacheCreationInputTokens ?? 0, ru.CacheReadInputTokens ?? 0, ru.OutputTokens,
+                (int)(ru.ServerToolUse?.WebSearchRequests ?? searches.Count));
+            return new ModelStep(text, uses, response.Content, usage, searches);
         }
 
         public void AddUserText(string text) => messages.Add(new UserMessageParam { Content = text });

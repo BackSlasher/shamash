@@ -1,0 +1,37 @@
+{
+  "name": "web-search-not-for-documents",
+  "setup": [
+    "New-Item -Force -ItemType Directory \"$env:USERPROFILE\\Documents\\מאמרים\" | Out-Null; Copy-Item -Force \"\\\\host.lan\\Data\\seed\\מאמרים\\מאמר על ירושלים - לעריכה.docx\" \"$env:USERPROFILE\\Documents\\מאמרים\\\"",
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\word-edit.ps1\" -Path \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה.docx\""
+  ],
+  "turns": [
+    {
+      "say": "כמה מילים יש במסמך שפתוח עכשיו?",
+      "expect_tools": [
+        "any:describe_active_document|read_active_document"
+      ],
+      "forbid_tools": [
+        "web_search"
+      ]
+    },
+    {
+      "say": "תסגור את המסמך בלי לשמור",
+      "expect_tools": [
+        "close_document"
+      ],
+      "forbid_tools": [
+        "web_search"
+      ]
+    }
+  ],
+  "expect_state": [
+    {
+      "ps": "(Get-Process WINWORD -ErrorAction SilentlyContinue | Measure-Object).Count",
+      "equals": "0"
+    }
+  ],
+  "teardown": [
+    "Get-Process WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }",
+    "Remove-Item \"$env:USERPROFILE\\Documents\\מאמרים\\מאמר על ירושלים - לעריכה*.docx\" -ErrorAction SilentlyContinue"
+  ]
+}

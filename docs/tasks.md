@@ -348,14 +348,14 @@ Confirmation needed: none.
 Seed data for the VM: a folder with 150 PDFs of 1-3 MB (generated) plus the existing dedup seed.
 Done when: the scenario's turn with that folder completes with a reply and the phone test (emulator, `tools/pclink`) shows no timeout at 90 s of tool time; the plan file is in front.
 
-### What time is it                                      status: backlog
+### What time is it                                      status: built (unit tests; VM scenario not written, the web-search scenarios do not ask the time)
 Ask: "מה השעה?" (asked on the emulator sanity turn 2026-12-01; the model filed a missing feature)
 What should happen: the system prompt carries the PC's current local date and time at the start of every turn (the Hebrew weekday and date too), so "מה השעה", "איזה יום היום" and "מה התאריך" are answered without a tool; nothing is logged as missing.
 Must never: guess the time from training data.
 Spoken result: "השעה שבע ורבע בערב, יום שני".
 Done when: a scenario asks the time and no tool is called and no missing feature is filed.
 
-### Web search for fact questions                       status: backlog (owner 2026-12-05: "add it to the queue"; pair with "What time is it")
+### Web search for fact questions                       status: built (built 2026-12-05, unit tests green; VM scenarios `web-search-fact` and `web-search-not-for-documents` written, not run; owner 2026-12-05: "add it to the queue"; pair with "What time is it")
 Ask (Hebrew, as he would say it): "כמה טביעות חותם למלך ידועות היום?", "מה מקור המילה Score?", "מה פורסם לאחרונה על החותם לשלמית?"
 What should happen: the Claude request carries Anthropic's server-side web search tool (`web_search_20260209` for the current model; no page fetching, no scraping code), capped at 2 searches per turn. Prompt rule: search only for facts the model is not sure of, for recent events, or when he asks to check; never for his documents or mail, which stay on the PC; when a search was used, say so in one word ("בדקתי") and give the answer in the same short spoken style, no URLs read aloud. The turn record lists the searches like tool calls (query, ms) so the server shows them. The system prompt also carries the current date and time (the "What time is it" item), so "last month" and "today" make sense.
 Touches: `pc/Shamash.Pc.Core/Conversation.cs` (tool list, prompt), the Anthropic client (server tool blocks in the response, citations ignored for speech), turn record.

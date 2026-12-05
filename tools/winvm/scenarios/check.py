@@ -100,6 +100,9 @@ def check_turn(turn: dict, data: dict, wall_ms: int) -> list[str]:
         got = [c.get("resultPrefix", "") for c in mine]
         if not any(g.startswith(prefix) for g in got):
             errs.append(f"{tool}: expected result prefix {prefix!r}, got {got}")
+    for text in turn.get("expect_reply_contains", []):
+        if text not in (data.get("reply") or ""):
+            errs.append(f"expected the reply to contain {text!r}, got {(data.get('reply') or '')[:120]!r}")
     limit = turn.get("max_total_ms")
     if limit is not None:
         total = (data.get("timingsMs") or {}).get("total") or wall_ms
