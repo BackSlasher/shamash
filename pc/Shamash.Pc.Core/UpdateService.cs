@@ -14,6 +14,15 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
     internal static TimeSpan CheckInterval =>
         TimeSpan.FromMinutes(Math.Max(1, int.TryParse(Environment.GetEnvironmentVariable("SHAMASH_UPDATE_CHECK_MINUTES"), out var m) ? m : 360));
 
+    /// <summary>Minutes of no turn before a missed-window update applies: SHAMASH_UPDATE_IDLE_MINUTES, default 30.</summary>
+    internal static TimeSpan IdleThreshold => Minutes("SHAMASH_UPDATE_IDLE_MINUTES", 30);
+
+    /// <summary>Minutes the service must have been up before a missed-window update applies: SHAMASH_UPDATE_WARMUP_MINUTES, default 15.</summary>
+    internal static TimeSpan WarmupThreshold => Minutes("SHAMASH_UPDATE_WARMUP_MINUTES", 15);
+
+    private static TimeSpan Minutes(string name, int fallback) =>
+        TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable(name), out var m) && m >= 0 ? m : fallback);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var mgr = new UpdateManager(new GithubSource("https://github.com/BackSlasher/shamash", null, false));
@@ -41,23 +50,57 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                 var update = await mgr.CheckForUpdatesAsync();
                 if (update != null)
                 {
+                    var reason = "";
                     var v = update.TargetFullRelease.Version.ToString();
                     log.LogInformation("Update available: {Version}", v);
                     status.UpdateChecked($"downloading {v}", v);
                     await mgr.DownloadUpdatesAsync(update, cancelToken: stoppingToken);
                     log.LogInformation("Update {Version} downloaded", v);
 
-                    if (!now && !window.Contains(TimeOnly.FromDateTime(DateTime.Now)))
+                    string? lastText = null;
+                    var lastCheck = DateTime.UtcNow;
+                    var superseded = false;
+                    while (!now && !stoppingToken.IsCancellationRequested)
                     {
-                        log.LogInformation("Outside the update window, holding update {Version} until {Start}",
-                            v, window.Start);
-                        status.UpdateChecked($"{v} downloaded, waiting for the {window.Start:HH\\:mm}-{window.End:HH\\:mm} window", v);
+                        var d = UpdateRule.Decide(window, DateTime.Now, status.StartedAt, status.LastTurnAt,
+                            status.ActiveTurns, IdleThreshold, WarmupThreshold);
+                        if (status.ApplyNowRequested) { reason = "install requested from the tray menu"; break; }
+                        if (d.Apply) { reason = d.Text; break; }
+                        if (d.Text != lastText)
+                        {
+                            log.LogInformation("Holding update {Version}: {Reason}", v, d.Text);
+                            lastText = d.Text;
+                        }
+                        status.UpdateChecked($"{v} downloaded, {d.Text}", v);
+
                         // The tray menu's "Install update now" ends the wait early.
-                        while (!window.Contains(TimeOnly.FromDateTime(DateTime.Now)) && !status.ApplyNowRequested)
-                            await status.WaitForCheckRequestAsync(WindowPoll, stoppingToken);
+                        await status.WaitForCheckRequestAsync(WindowPoll, stoppingToken);
+
+                        if (!UpdateControl.Instance.Hold && DateTime.UtcNow - lastCheck >= CheckInterval)
+                        {
+                            lastCheck = DateTime.UtcNow;
+                            var newer = await mgr.CheckForUpdatesAsync();
+                            if (newer == null) { superseded = true; break; }
+                            var nv = newer.TargetFullRelease.Version.ToString();
+                            if (nv != v)
+                            {
+                                log.LogInformation("Newer update {New} found while holding {Old}", nv, v);
+                                status.UpdateChecked($"downloading {nv}", nv);
+                                await mgr.DownloadUpdatesAsync(newer, cancelToken: stoppingToken);
+                                log.LogInformation("Update {Version} downloaded", nv);
+                                update = newer; v = nv; lastText = null;
+                            }
+                        }
+                    }
+                    if (stoppingToken.IsCancellationRequested) return;
+                    if (superseded)
+                    {
+                        log.LogInformation("Update {Version} is no longer newer, back to normal checks", v);
+                        status.UpdateChecked("up to date");
+                        goto next;
                     }
 
-                    log.LogInformation("Applying update {Version} and restarting", v);
+                    log.LogInformation("Applying update {Version}: {Reason}", v, now ? "SHAMASH_UPDATE_NOW=1" : reason);
                     status.UpdateChecked($"applying {v}", v);
                     mgr.ApplyUpdatesAndRestart(update);
                     return;
@@ -75,6 +118,7 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                 status.UpdateChecked("check failed: " + ex.Message);
             }
 
+            next:
             // Sleep until the next scheduled check, or until the tray menu asks for one.
             try { await status.WaitForCheckRequestAsync(CheckInterval, stoppingToken); }
             catch (OperationCanceledException) { return; }

@@ -6,8 +6,8 @@ A .NET 10 Generic Host worker for the Windows PC. Currently a placeholder that p
 
 - `Shamash.Pc.Core/` - the logic (net10.0 library, unit tested); `Shamash.Pc/` - the Windows host (WinExe, WinForms tray icon and status window: `TrayApp`, `StatusForm`, `PairForm`, `TrayPromotion`). The list below is the logic in Core except `Program.cs`.
 - `Shamash.Pc/` - the app. `Program.cs` calls `VelopackApp.Build().Run()` first, then starts the host.
-  - `UpdateService` - on startup and every 6 hours checks `https://github.com/BackSlasher/shamash` (GitHub Releases, stable only) via Velopack. If an update exists it is downloaded, then applied with `ApplyUpdatesAndRestart` only inside the update window. If `UpdateManager.IsInstalled` is false it logs "not installed via Velopack, skipping updates" and does nothing.
-  - `UpdateWindow` - pure static-style parsing/containment logic (unit tested).
+  - `UpdateService` - on startup and every 6 hours checks `https://github.com/BackSlasher/shamash` (GitHub Releases, stable only) via Velopack. If an update exists it is downloaded, then applied with `ApplyUpdatesAndRestart` inside the update window (`SHAMASH_UPDATE_WINDOW`, default 03:00-05:00). A PC that was off during the window does not wait for the next one: if the service started after the latest window ended (`UpdateRule`), the update applies once the service has been up `SHAMASH_UPDATE_WARMUP_MINUTES` (default 15), no turn is running and the last turn ended `SHAMASH_UPDATE_IDLE_MINUTES` (default 30) or more ago. While an update is held the loop wakes every 5 minutes and re-checks every `SHAMASH_UPDATE_CHECK_MINUTES`; a newer release is downloaded and replaces the held one. Status text, for example `0.1.34 downloaded, window missed, waiting for 30 min idle (last turn 12 min ago)`; the log says `Applying update 0.1.34: <reason>`. If `UpdateManager.IsInstalled` is false it logs "not installed via Velopack, skipping updates" and does nothing.
+  - `UpdateWindow` - pure static-style parsing/containment logic (unit tested). `UpdateRule` - pure apply/wait decision (window, missed window, warm-up, active turn, idle; unit tested).
   - `HeartbeatService` - logs the assembly informational version once a minute.
   - `PhoneBattery` - the `battery` object of the phone's hello (`ServiceStatus.PhoneBattery`); the Status window shows a `Phone: battery 71%, not charging (seen HH:mm:ss)` line and the log gets `phone: battery 71%, not charging` whenever level or charging changes.
   - `LinkServer` / `LinkHostedService` - phone link probe server (see below); `LinkFrame`, `LinkSessionStats`, `WavWriter` are the pure parts.
@@ -64,6 +64,8 @@ The `vpk` version (`vpk_version` in `build.sh`) must equal the `Velopack` packag
 | `SHAMASH_UPDATE_WINDOW` | runtime | `HH:mm-HH:mm` local time, default `03:00-05:00`; may cross midnight; malformed falls back to default |
 | `SHAMASH_UPDATE_NOW` | runtime | `1` applies a downloaded update immediately |
 | `SHAMASH_UPDATE_CHECK_MINUTES` | runtime | minutes between update checks, default 360, minimum 1 |
+| `SHAMASH_UPDATE_IDLE_MINUTES` | runtime | minutes since the last turn before a missed-window update applies, default 30 |
+| `SHAMASH_UPDATE_WARMUP_MINUTES` | runtime | minutes the service must be up before a missed-window update applies, default 15 |
 | `SHAMASH_LINK_PORT` | runtime | phone link probe port, default 8777 |
 | `ELEVENLABS_KEY` | runtime | ElevenLabs API key (conversation STT and TTS) |
 | `ANTHROPIC_API_KEY` | runtime | Anthropic API key (conversation LLM) |
@@ -293,7 +295,7 @@ Verified 2026-11-27 evening against the server container (`home/`, `podman build
 
 1. `Shamash.Pc-win-Setup.exe` is a one-click, per-user installer: it installs under `%LocalAppData%\Shamash.Pc` without admin rights or prompts and creates Desktop and Start Menu shortcuts. Since 0.1.7 the Velopack after-install hook (`StartupTask.cs`) also registers a logon scheduled task "Shamash.Pc" for the installing user (no execution time limit, least privilege, runs the stub from the install root) and starts it; the before-uninstall hook deletes the task. Hooks log to `%LocalAppData%\Shamash\logs\install.log`. The app holds a per-user named mutex, so a second start (installer plus task, or a task start during an update restart) exits at once.
 2. The installed app checks GitHub Releases at startup and every 6 hours. A found update is downloaded in the background.
-3. Once inside the update window the app calls `ApplyUpdatesAndRestart`. Velopack keeps the previous version in its own folder and switches the `current` folder to the new one.
+3. Once inside the update window (or, after a missed window, once the PC is idle; see `UpdateService` above) the app calls `ApplyUpdatesAndRestart`. Velopack keeps the previous version in its own folder and switches the `current` folder to the new one.
 4. Releasing: bump `SHAMASH_VERSION_NAME` (same value as the APK release), run the phone `tools/release.sh --publish`, then `pc/build.sh publish`, `pack`, `upload`. Each version needs a new, higher version number.
 
 ## Verified (2026-11-25, on Linux in podman)
