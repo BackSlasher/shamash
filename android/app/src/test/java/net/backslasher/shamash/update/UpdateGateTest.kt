@@ -45,6 +45,25 @@ class UpdateGateTest {
         assertFalse(busy.allowed); assertFalse(busy.permanent)
     }
 
+    private val h = 3_600_000L
+
+    @Test fun hardRuleInstallsOutsideTheWindowAfter48h() {
+        val now = at(14)
+        val early = gate.decide(ok.copy(firstSeenMs = now - 47 * h), now, false)
+        assertFalse(early.allowed); assertEquals("outside the 03:00-05:00 window", early.reason)
+        val hard = gate.decide(ok.copy(firstSeenMs = now - 50 * h), now, false)
+        assertTrue(hard.allowed); assertEquals("pending 50 h (hard rule)", hard.reason)
+        assertTrue(gate.decide(ok.copy(firstSeenMs = now - 48 * h), now, false).allowed)
+    }
+
+    @Test fun hardRuleStillNeedsIdleAndPermanentChecks() {
+        val now = at(14); val old = ok.copy(firstSeenMs = now - 60 * h)
+        assertEquals("a session is in progress", gate.decide(old.copy(sessionIdle = false), now, false).reason)
+        assertEquals("signer mismatch", gate.decide(old.copy(signersMatch = false), now, false).reason)
+        assertEquals("not device owner", gate.decide(old.copy(deviceOwner = false), now, false).reason)
+        assertTrue(gate.decide(old.copy(candidateCode = 32), now, false).permanent)
+    }
+
     @Test fun followsTheClockNotTheDate() {
         // 03:30 local in summer time too
         val summer = ZonedDateTime.of(2026, 7, 1, 3, 30, 0, 0, zone).toInstant().toEpochMilli()

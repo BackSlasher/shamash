@@ -18,6 +18,12 @@ private class FakeMemory : UpdateMemory {
     override fun markPending(version: String, atMs: Long) { pendingVersion = version; pendingAtMs = atMs }
     override fun clearPending() { pendingVersion = null; pendingAtMs = 0L }
     override fun markInstalled(version: String, atMs: Long) { installedVersion = version; installedAtMs = atMs }
+    private var seen: Pair<String, Long>? = null
+    override fun firstSeen(version: String, nowMs: Long): Long {
+        seen?.takeIf { it.first == version }?.let { return it.second }
+        seen = version to nowMs
+        return nowMs
+    }
 }
 
 class UpdateManagerTest {
@@ -80,6 +86,22 @@ class UpdateManagerTest {
         testScheduler.advanceTimeBy(15 * 60_000); testScheduler.runCurrent()
         assertEquals(listOf("0.1.32"), e.installs)
         assertEquals(1, e.downloads) // one download per version
+    }
+
+    @Test fun candidateOlderThan48hInstallsOutsideTheWindowWhenIdle() = runTest {
+        val e = env(at(14)).also { it.idle = false }
+        val m = manager(this, e)
+        m.start()
+        testScheduler.advanceTimeBy(61_000); testScheduler.runCurrent()
+        assertEquals(UpdateState.Downloaded("0.1.32"), m.state.value)
+        e.now += 49 * 3_600_000L // 13:00 two days later, not in the window
+        testScheduler.advanceTimeBy(15 * 60_000); testScheduler.runCurrent()
+        assertTrue(e.installs.isEmpty()) // old enough but a session is in progress
+        assertEquals("downloaded 0.1.32 (pending 49 h, installing when idle)", m.state.value.text)
+        assertTrue(e.logs.contains("update: hard rule: 0.1.32 pending 49 h"))
+        e.idle = true
+        testScheduler.advanceTimeBy(15 * 60_000); testScheduler.runCurrent()
+        assertEquals(listOf("0.1.32"), e.installs)
     }
 
     @Test fun busySessionBlocksEvenTheMenu() = runTest {

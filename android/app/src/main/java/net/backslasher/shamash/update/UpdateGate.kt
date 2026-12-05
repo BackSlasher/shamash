@@ -11,6 +11,8 @@ data class GateInputs(
     val runningCode: Long,
     val signersMatch: Boolean,
     val sessionIdle: Boolean,
+    /** When this candidate version was first seen (ms); null when unknown. */
+    val firstSeenMs: Long? = null,
 )
 
 /**
@@ -24,7 +26,15 @@ data class GateDecision(val allowed: Boolean, val reason: String, val permanent:
 }
 
 /** Pure decision whether to install now. [force] (the maintenance menu) skips only the window check. */
-class UpdateGate(private val zone: () -> ZoneId = { ZoneId.systemDefault() }) {
+class UpdateGate(
+    /** Hard rule: a candidate first seen this long ago installs at the next idle moment, whatever the window. */
+    val hardMs: Long = 48 * 3_600_000L,
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
+) {
+    /** Whole hours a candidate has been pending when that reaches the hard threshold, else null. */
+    fun hardPendingHours(firstSeenMs: Long?, nowMs: Long): Long? =
+        firstSeenMs?.takeIf { nowMs - it >= hardMs }?.let { (nowMs - it) / 3_600_000L }
+
     fun inWindow(nowMs: Long): Boolean {
         val t = Instant.ofEpochMilli(nowMs).atZone(zone()).toLocalTime()
         return !t.isBefore(WINDOW_START) && t.isBefore(WINDOW_END)
@@ -36,6 +46,8 @@ class UpdateGate(private val zone: () -> ZoneId = { ZoneId.systemDefault() }) {
             GateDecision(false, "versionCode ${i.candidateCode} is not above running ${i.runningCode}", permanent = true)
         !i.signersMatch -> GateDecision(false, "signer mismatch", permanent = true)
         !i.sessionIdle -> GateDecision(false, "a session is in progress")
+        hardPendingHours(i.firstSeenMs, nowMs) != null ->
+            GateDecision(true, "pending ${hardPendingHours(i.firstSeenMs, nowMs)} h (hard rule)")
         !force && !inWindow(nowMs) -> GateDecision(false, "outside the 03:00-05:00 window")
         else -> GateDecision.ALLOW
     }

@@ -154,6 +154,7 @@ class UpdateManager(
             return@withLock "Update ${s.text}."
         }
         val c = Candidate(release, file, info)
+        deps.memory.firstSeen(release.version, deps.nowMs())
         candidate = c
         log("downloaded ${release.version} (versionCode ${info.versionCode}, ${file.length()} bytes)")
         evaluate(c, force)
@@ -164,6 +165,9 @@ class UpdateManager(
         if (c.release.version == installFailedFor && !force) {
             return "Install of ${c.release.version} failed earlier; waiting for the next check."
         }
+        val now = deps.nowMs()
+        val firstSeen = deps.memory.firstSeen(c.release.version, now)
+        val hardHours = deps.gate.hardPendingHours(firstSeen, now)
         val decision = deps.gate.decide(
             GateInputs(
                 deviceOwner = deps.isDeviceOwner(),
@@ -171,20 +175,23 @@ class UpdateManager(
                 runningCode = deps.runningCode,
                 signersMatch = ApkInspector.signersMatch(c.info.signers, deps.own().signers),
                 sessionIdle = deps.sessionIdle(),
+                firstSeenMs = firstSeen,
             ),
-            deps.nowMs(), force,
+            now, force,
         )
+        if (hardHours != null && !decision.permanent) log("hard rule: ${c.release.version} pending $hardHours h")
         if (!decision.allowed) {
             if (decision.permanent) {
                 set(UpdateState.Failed(decision.reason))
                 return "Update failed: ${decision.reason}."
             }
-            if (_state.value != UpdateState.Downloaded(c.release.version)) set(UpdateState.Downloaded(c.release.version))
+            val waiting = UpdateState.Downloaded(c.release.version, hardHours)
+            if (_state.value != waiting) set(waiting)
             log("waiting: ${decision.reason}")
             return "Downloaded ${c.release.version}; install waits: ${decision.reason}."
         }
         log("installing ${c.release.version}")
-        deps.memory.markPending(c.release.version, deps.nowMs())
+        deps.memory.markPending(c.release.version, now)
         val failure = try {
             deps.install(c.file, c.release.version)
         } catch (e: CancellationException) {
