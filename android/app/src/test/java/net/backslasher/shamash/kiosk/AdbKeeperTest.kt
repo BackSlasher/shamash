@@ -64,4 +64,20 @@ class AdbKeeperTest {
     @Test fun securityExceptionIsSwallowed() {
         assertFalse(AdbKeeper.ensureOn(FakeStore(true, 0, throwOnPut = true)) { _, _ -> })
     }
+
+    @Test fun wifiConnectedEventWritesOnlyWhenOffAndPermitted() {
+        assertTrue(AdbKeeper.shouldWrite(true, 0, AdbEvent.WIFI_CONNECTED))
+        assertFalse(AdbKeeper.shouldWrite(true, 1, AdbEvent.WIFI_CONNECTED))
+        assertFalse(AdbKeeper.shouldWrite(false, 0, AdbEvent.WIFI_CONNECTED))
+        assertTrue(AdbKeeper.shouldWrite(true, 0, AdbEvent.START))
+    }
+
+    @Test fun connectWritesOnceThenLeavesItAlone() {
+        val s = FakeStore(true, 0)
+        val lines = mutableListOf<String>()
+        assertTrue(AdbKeeper.ensureOn(s, "wifi connected") { l, _ -> lines += l })
+        assertTrue(AdbKeeper.ensureOn(s, "wifi connected") { l, _ -> lines += l })
+        assertEquals(1, s.writes)
+        assertEquals(listOf("adb: wireless debugging turned on (wifi connected)", "adb: wireless debugging already on"), lines)
+    }
 }

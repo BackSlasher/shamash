@@ -20,6 +20,9 @@ enum class AdbWifiState(val text: String) {
 /** What [AdbKeeper.ensureOn] should do, given the permission and the current setting. */
 enum class AdbAction { WRITE, ALREADY_ON, NOT_PERMITTED }
 
+/** Why [AdbKeeper.ensureOn] runs: the app starting, or Wi-Fi having just connected. */
+enum class AdbEvent { START, WIFI_CONNECTED }
+
 /**
  * Keeps wireless debugging on after every reboot, so a later visit can `adb connect` without touching the phone's
  * settings. Needs `WRITE_SECURE_SETTINGS`, which only `adb shell pm grant` can give; independent of device owner.
@@ -61,6 +64,10 @@ object AdbKeeper {
         else -> AdbAction.WRITE
     }
 
+    /** Whether one event leads to a write: only when permitted and the setting is off; never a retry loop. */
+    fun shouldWrite(permitted: Boolean, wifiValue: Int, @Suppress("UNUSED_PARAMETER") event: AdbEvent): Boolean =
+        decide(permitted, wifiValue) == AdbAction.WRITE
+
     fun mapState(permitted: Boolean, wifiValue: Int): AdbWifiState = when {
         wifiValue != 0 -> AdbWifiState.ON
         !permitted -> AdbWifiState.NOT_PERMITTED
@@ -79,10 +86,10 @@ object AdbKeeper {
     private var loggedNotGranted = false
 
     /** True when wireless debugging is on afterwards. Never throws. */
-    fun ensureOn(context: Context): Boolean {
+    fun ensureOn(context: Context, reason: String? = null): Boolean {
         val store = ContextStore(context)
         val wasOff = runCatching { store.permitted() && store.getInt(KEY_WIFI) == 0 }.getOrDefault(false)
-        val ok = ensureOn(store, ::log)
+        val ok = ensureOn(store, reason, ::log)
         // Android reverts the setting a moment later when no Wi-Fi network is connected; the immediate
         // re-read above cannot see that, so look again.
         if (wasOff && ok) {
@@ -96,7 +103,8 @@ object AdbKeeper {
 
     const val RECHECK_MS = 1500L
 
-    fun ensureOn(store: Store, log: (String, Boolean) -> Unit): Boolean {
+    fun ensureOn(store: Store, reason: String? = null, log: (String, Boolean) -> Unit): Boolean {
+        val why = if (reason == null) "" else " ($reason)"
         return try {
             when (decide(store.permitted(), store.getInt(KEY_WIFI))) {
                 AdbAction.NOT_PERMITTED -> {
@@ -114,7 +122,7 @@ object AdbKeeper {
                     val wrote = store.putInt(KEY_WIFI, 1)
                     val now = store.getInt(KEY_WIFI) != 0
                     when {
-                        now -> log("adb: wireless debugging turned on", false)
+                        now -> log("adb: wireless debugging turned on$why", false)
                         wrote -> log("adb: wrote adb_wifi_enabled=1 but it reads 0 again (Wi-Fi not connected?)", true)
                         else -> log("adb: could not write adb_wifi_enabled", true)
                     }

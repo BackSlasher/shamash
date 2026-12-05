@@ -219,7 +219,7 @@ adb shell pm grant net.backslasher.shamash android.permission.WRITE_SECURE_SETTI
 ```
 
 - `adb_allowed_connection_time 0` turns off Android's 7-day authorisation timeout (the "Disable adb authorization timeout" developer option), so a laptop that has been authorised stays authorised until the phone is reset.
-- `WRITE_SECURE_SETTINGS` lets the app switch wireless debugging back on at every start (`adb: wireless debugging turned on` in the log). The device-owner API cannot do that, and Android turns it off at every reboot. The grant survives reboots and updates; it is not needed for the device-owner policies and the app starts fine without it.
+- `WRITE_SECURE_SETTINGS` lets the app switch wireless debugging back on at every start (`adb: wireless debugging turned on` in the log). The device-owner API cannot do that, and Android turns it off at every reboot. The app also re-asserts the setting whenever Wi-Fi connects, so it survives the boot order (the app starts before Wi-Fi is up, and Android reverts the setting while there is no Wi-Fi). The grant survives reboots and updates; it is not needed for the device-owner policies and the app starts fine without it.
 
 A later visit, on the house Wi-Fi: Maintenance, **Wireless debugging**, **Open pairing page** (Android's Developer options: scroll to Wireless debugging and tap it). That page shows the IP address and port, and, under "Pair device with pairing code", a one-time code. Then on the laptop:
 

@@ -33,6 +33,7 @@ import net.backslasher.shamash.kiosk.AdbWifiState
 import net.backslasher.shamash.kiosk.DeviceInfo
 import net.backslasher.shamash.kiosk.KioskPolicy
 import net.backslasher.shamash.kiosk.ScreenKeeper
+import net.backslasher.shamash.kiosk.WifiWatcher
 import net.backslasher.shamash.config.ShamashConfig
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.backslasher.shamash.audio.AndroidCues
@@ -205,10 +206,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val wifiWatcher by lazy { WifiWatcher(applicationContext) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         KioskPolicy.applyIfDeviceOwner(this) // before the permission check: it pre-grants the microphone
         AdbKeeper.ensureOn(this) // needs only WRITE_SECURE_SETTINGS, not device owner; never throws
+        wifiWatcher.start() // and again whenever Wi-Fi connects: at boot Android reverts the setting until then
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         screenKeeper.start()
@@ -292,6 +296,7 @@ class MainActivity : ComponentActivity() {
         DebugHooks.update = null
         DebugHooks.show = null
         screenKeeper.stop()
+        wifiWatcher.stop()
         super.onDestroy()
     }
 
