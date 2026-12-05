@@ -92,3 +92,90 @@ public class UpdateRuleTests
         Assert.False(Run(D(5, 2), D(4, 12), w: w).Apply);
     }
 }
+
+public class UpdateHardRuleTests
+{
+    private static readonly UpdateWindow Night = new(new TimeOnly(3, 0), new TimeOnly(5, 0));
+    private static readonly TimeSpan Idle = TimeSpan.FromMinutes(30), Warm = TimeSpan.FromMinutes(15), Hard = TimeSpan.FromHours(48);
+    private static readonly DateTime Now = new(2026, 12, 5, 12, 0, 0);
+
+    private static UpdateDecision Run(DateTime seen, DateTime started, DateTime? last, int active) =>
+        UpdateRule.Decide(Night, Now, started, last, active, Idle, Warm, seen, Hard);
+
+    [Fact]
+    public void Hard_IdleRegardlessOfWarmupAndIdleTime_Applies()
+    {
+        var d = Run(Now.AddHours(-50), Now.AddMinutes(-2), Now.AddMinutes(-1), active: 0);
+        Assert.True(d.Apply);
+        Assert.Equal("pending 50 h (hard rule)", d.Text);
+    }
+
+    [Fact]
+    public void Hard_TurnActive_WaitsForQuietMoment()
+    {
+        var d = Run(Now.AddHours(-50), Now.AddMinutes(-2), Now.AddMinutes(-1), active: 1);
+        Assert.False(d.Apply);
+        Assert.Equal("pending 50 h, installing at the next quiet moment", d.Text);
+    }
+
+    [Fact]
+    public void Hard_ExactlyAtThreshold_Fires()
+    {
+        Assert.True(Run(Now.AddHours(-48), Now.AddDays(-3), null, 0).Apply);
+    }
+
+    [Fact]
+    public void Under48h_ExistingRulesDecide()
+    {
+        var d = Run(Now.AddHours(-47), Now.AddMinutes(-2), Now.AddMinutes(-1), active: 0);
+        Assert.False(d.Apply);
+        Assert.Equal("window missed, warming up (15 min)", d.Text);
+    }
+}
+
+public class UpdateSeenStoreTests
+{
+    private sealed class Mem : ISeenBacking
+    {
+        public string? Json;
+        public string? Read() => Json;
+        public void Write(string json) => Json = json;
+    }
+
+    private static readonly DateTime T0 = new(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void RecordsOnce_ReturnsSameTimeLater()
+    {
+        var m = new Mem();
+        Assert.Equal(T0, new UpdateSeenStore(m).FirstSeen("0.2.0", T0));
+        Assert.Equal(T0, new UpdateSeenStore(m).FirstSeen("0.2.0", T0.AddDays(3)));
+        Assert.Contains("2026-12-01T08:00:00", m.Json);
+    }
+
+    [Fact]
+    public void Prunes_OtherVersions_KeepsRunning()
+    {
+        var m = new Mem();
+        var s = new UpdateSeenStore(m);
+        s.FirstSeen("0.1.9", T0);
+        s.FirstSeen("0.2.0", T0, "0.1.0");
+        s.FirstSeen("0.2.1", T0.AddDays(1), "0.1.0");
+        Assert.DoesNotContain("0.2.0", m.Json);
+        Assert.Contains("0.2.1", m.Json);
+        s.FirstSeen("0.1.0", T0);
+        s.FirstSeen("0.2.1", T0, "0.1.0");
+        Assert.Contains("0.1.0", m.Json);
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("[1,2]")]
+    [InlineData("")]
+    [InlineData("{\"0.2.0\":\"garbage\"}")]
+    public void CorruptJson_StartsOver(string json)
+    {
+        var m = new Mem { Json = json };
+        Assert.Equal(T0, new UpdateSeenStore(m).FirstSeen("0.2.0", T0));
+    }
+}

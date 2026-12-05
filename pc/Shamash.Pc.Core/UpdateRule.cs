@@ -6,12 +6,23 @@ public readonly record struct UpdateDecision(bool Apply, string Text);
 /// <summary>
 /// When a downloaded update may be applied: inside the update window, or, when the PC was off during the
 /// window (the service started after the latest window ended), as soon as the PC has been idle for a while.
+/// Whatever the window, an update pending for 48 h or more applies as soon as no turn is in progress.
 /// </summary>
 public static class UpdateRule
 {
     public static UpdateDecision Decide(UpdateWindow window, DateTime now, DateTime serviceStartedAt,
-        DateTime? lastTurnAt, int activeTurns, TimeSpan idle, TimeSpan warmup)
+        DateTime? lastTurnAt, int activeTurns, TimeSpan idle, TimeSpan warmup,
+        DateTime? firstSeenAt = null, TimeSpan? hard = null)
     {
+        // Hard rule: an update pending for `hard` or longer applies at the next moment no turn is running.
+        if (firstSeenAt is { } seen && hard is { } h && now - seen >= h)
+        {
+            var hours = (int)Math.Round((now - seen).TotalHours);
+            return activeTurns > 0
+                ? new(false, $"pending {hours} h, installing at the next quiet moment")
+                : new(true, $"pending {hours} h (hard rule)");
+        }
+
         if (window.Contains(TimeOnly.FromDateTime(now))) return new(true, "in the window");
 
         if (!Missed(window, now, serviceStartedAt))

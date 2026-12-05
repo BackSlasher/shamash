@@ -20,6 +20,9 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
     /// <summary>Minutes the service must have been up before a missed-window update applies: SHAMASH_UPDATE_WARMUP_MINUTES, default 15.</summary>
     internal static TimeSpan WarmupThreshold => Minutes("SHAMASH_UPDATE_WARMUP_MINUTES", 15);
 
+    /// <summary>Minutes a downloaded update may wait before it applies at the next quiet moment: SHAMASH_UPDATE_HARD_MINUTES, default 2880 (48 h).</summary>
+    internal static TimeSpan HardThreshold => Minutes("SHAMASH_UPDATE_HARD_MINUTES", 2880);
+
     private static TimeSpan Minutes(string name, int fallback) =>
         TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable(name), out var m) && m >= 0 ? m : fallback);
 
@@ -41,6 +44,7 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
             window.Start, window.End, now, CheckInterval);
 
         var status = ServiceStatus.Instance;
+        var seen = new UpdateSeenStore(new FileSeenBacking(Path.Combine(HomeKey.DefaultDir(), "update-seen.json"), log));
         while (!stoppingToken.IsCancellationRequested)
         {
             // The home server's hold stops every check, periodic or triggered.
@@ -56,6 +60,8 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                     status.UpdateChecked($"downloading {v}", v);
                     await mgr.DownloadUpdatesAsync(update, cancelToken: stoppingToken);
                     log.LogInformation("Update {Version} downloaded", v);
+                    var firstSeen = seen.FirstSeen(v, DateTime.UtcNow, mgr.CurrentVersion?.ToString());
+                    var hardLogged = false;
 
                     string? lastText = null;
                     var lastCheck = DateTime.UtcNow;
@@ -63,7 +69,12 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                     while (!now && !stoppingToken.IsCancellationRequested)
                     {
                         var d = UpdateRule.Decide(window, DateTime.Now, status.StartedAt, status.LastTurnAt,
-                            status.ActiveTurns, IdleThreshold, WarmupThreshold);
+                            status.ActiveTurns, IdleThreshold, WarmupThreshold, firstSeen.ToLocalTime(), HardThreshold);
+                        if (d.Text.StartsWith("pending ") && !hardLogged)
+                        {
+                            hardLogged = true;
+                            log.LogInformation("Hard rule: update {Version} pending {Hours} h, applying at the next quiet moment", v, (int)Math.Round((DateTime.UtcNow - firstSeen).TotalHours));
+                        }
                         if (status.ApplyNowRequested) { reason = "install requested from the tray menu"; break; }
                         if (d.Apply) { reason = d.Text; break; }
                         if (d.Text != lastText)
@@ -89,6 +100,8 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                                 await mgr.DownloadUpdatesAsync(newer, cancelToken: stoppingToken);
                                 log.LogInformation("Update {Version} downloaded", nv);
                                 update = newer; v = nv; lastText = null;
+                                firstSeen = seen.FirstSeen(v, DateTime.UtcNow, mgr.CurrentVersion?.ToString());
+                                hardLogged = false;
                             }
                         }
                     }
