@@ -355,6 +355,24 @@ Must never: guess the time from training data.
 Spoken result: "השעה שבע ורבע בערב, יום שני".
 Done when: a scenario asks the time and no tool is called and no missing feature is filed.
 
+### Web search for fact questions                       status: backlog (owner 2026-12-05: "add it to the queue"; pair with "What time is it")
+Ask (Hebrew, as he would say it): "כמה טביעות חותם למלך ידועות היום?", "מה מקור המילה Score?", "מה פורסם לאחרונה על החותם לשלמית?"
+What should happen: the Claude request carries Anthropic's server-side web search tool (`web_search_20260209` for the current model; no page fetching, no scraping code), capped at 2 searches per turn. Prompt rule: search only for facts the model is not sure of, for recent events, or when he asks to check; never for his documents or mail, which stay on the PC; when a search was used, say so in one word ("בדקתי") and give the answer in the same short spoken style, no URLs read aloud. The turn record lists the searches like tool calls (query, ms) so the server shows them. The system prompt also carries the current date and time (the "What time is it" item), so "last month" and "today" make sense.
+Touches: `pc/Shamash.Pc.Core/Conversation.cs` (tool list, prompt), the Anthropic client (server tool blocks in the response, citations ignored for speech), turn record.
+Must never: search with text from his documents or mail; read URLs aloud; search on every question (latency: a search adds 3-6 s to an 8 s turn).
+Spoken result: the answer, prefixed by "בדקתי" when a search ran.
+Confirmation needed: none.
+Seed data for the VM: none.
+Done when: a VM scenario asking a recent-fact question shows one search in the record and "בדקתי" in the reply; a question about the open document shows no search; unit tests cover parsing of server-tool blocks.
+
+### Phone: say "nothing heard"                           status: backlog (seen 2026-12-05 in the server data: 7 empty turns, three in a row on 2026-12-04, after which he stopped using it alone)
+Ask: none; app behaviour. He presses, nothing is transcribed (a double tap, a hold, or too quiet), and the phone silently returns to the idle button.
+What should happen: when the transcript comes back empty the phone shows and says "לא שמעתי, נסה שוב" (grey, like an error, 3 s), then idle. The PC adds the recording length (ms of audio received) to the turn record so an empty turn can be told apart on the server: 400 ms = a double tap, 6 s of silence = a mic or volume problem. Ask him how he presses; if he holds while speaking, `ShamashConfig.triggerMode = HOLD` is the fix.
+Touches: phone SessionController and screen, PC turn record (`audioMs`), docs/link-protocol.md if the phone needs a signal (it already sees the empty transcript).
+Must never: speak for a sub-second double tap that was clearly accidental? No: say it anyway, consistency matters more for him than silence.
+Spoken result: "לא שמעתי, נסה שוב".
+Done when: an emulator turn with silent audio shows the text and plays the line; the server record carries `audioMs`.
+
 ### Background jobs for long tools                       status: backlog (owner 2026-12-01: keep-alive first, this next)
 Ask: the same "תעשה תוכנית כדי לסדר את התיקייה" on a big folder; with the keep-alive he waits in front of a yellow pulse for a minute with no voice.
 What should happen: a tool that is still running after about 15 s is promoted to a background job: the tool call returns `still running as job N; tell him you will report back`, the model says "אני בודק את התיקייה, זה ייקח דקה, אני אגיד לך כשאסיים", and the turn ends. When the job finishes the PC appends its result to the conversation history and pushes `{"type":"notify","text":...}` plus audio; the phone speaks it when idle (or right after the current turn) on the green reply screen. While a job runs the system prompt carries "job N (<tool> on <folder>) running for 40 s" so a button press gets "עדיין בודק" instead of a second scan; "תעצור" cancels it. Short runs stay synchronous exactly as today. Follow-ups ("אז מה מצאת?") work because the result is in history.
