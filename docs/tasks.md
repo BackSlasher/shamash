@@ -444,6 +444,27 @@ Confirmation needed: none.
 Seed data for the VM: the seed documents from `tools/seed-docs/gen.py`, including the tracked-revisions docx.
 Done when: `tools/winvm/scenarios/run.sh` restores win11-office, installs the build, runs the scenarios and prints pass/fail; a COM-level script suite calls each Office tool directly.
 
+### PC updates itself on a machine that is off at night   status: specified (found 2026-12-05: his PC is on ~07:00-22:00; it sat on 0.1.27 for four days holding a downloaded 0.1.29; owner: "if missed window do asap")
+Ask (owner): "is it fully unattended now?" Not the PC: the only install rule is the 03:00-05:00 window, and his PC is off then. The update loop also never re-checked while waiting, so it held 0.1.29 for days while 0.1.33 was out.
+What should happen: the check still runs at start and every 6 h and downloads a newer version. A downloaded update is applied when either (a) the local time is in the window (as today), or (b) the window was missed and the PC is idle: missed = the service started after the end of the most recent window (so it was not running during it); idle = the service has been up 15 min, the last turn ended 30 min ago or more (or none), and no phone link is connected. A PC that runs through the night never counts as missed and keeps today's behaviour. While waiting, the loop re-checks every 6 h (and on the home server's `check_update`) and switches to a newer download if one appears. The status text says what it waits for: `0.1.34 downloaded, waiting for the 03:00-05:00 window` or `0.1.34 downloaded, window missed, waiting for 30 min idle (last turn 12 min ago)`. `SHAMASH_UPDATE_IDLE_MINUTES` and `SHAMASH_UPDATE_WARMUP_MINUTES` override the two thresholds for tests. The home heartbeat already carries the update state text.
+Touches: `pc/Shamash.Pc.Core/UpdateService.cs`, `ServiceStatus` (idle signals: LastTurnAt, phone link connected, service start time), a new pure `UpdateRule` next to `UpdateWindow` (unit-tested), `pc/README.md` "self-update".
+Must never: apply during a turn or while a phone is connected; apply twice; flap between versions.
+Spoken result: none. The restart takes 10-20 s; a button press in that gap gets today's "אין חיבור" and a retry works.
+Confirmation needed: none.
+Seed data for the VM: none.
+Done when: unit tests cover the rule with a fake clock (in window → apply; started before the window, now after it → wait for the next window; started after the window, idle 30 min, no phone → apply; phone connected → wait; turn 10 min ago → wait; up 5 min → wait); on the VM, with the thresholds shortened by the env vars, a service installed from one published release applies the next published release by itself outside the window, and the log says why.
+
+### Phone: wireless debugging back after every boot      status: specified (found 2026-12-05 on his phone: after the reboot it stayed off; the owner turned it on from the menu)
+Ask (owner): adb over Wi-Fi without touching the phone.
+What should happen: `AdbKeeper.ensureOn` runs at start (as now) and again whenever Wi-Fi becomes connected (ConnectivityManager network callback with TRANSPORT_WIFI, registered for the app's lifetime), with the 1.5 s re-check; at boot the app starts before Wi-Fi is up and Android reverts the setting while there is no Wi-Fi. Log `adb: wireless debugging turned on (wifi connected)`.
+Touches: `kiosk/AdbKeeper.kt`, MainActivity or a small lifecycle-bound helper.
+Must never: loop (at most one write per connectivity event); show anything on his screen.
+Done when: a unit test covers "write on connect, not again while on"; on the emulator, toggling airplane mode off (`cmd connectivity airplane-mode enable|disable`) with the setting at 0 leaves `adb_wifi_enabled` at 1.
+
+### Phone: the "updated by your device owner" notification   status: backlog (seen 2026-12-05 after the first silent install)
+Ask: none; after every night update Android posts a notification "Shamash updated by your device owner". Harmless, but it is a thing on his screen he did not ask for.
+What should happen: find out whether a device owner can suppress it (it is a system notification; candidates: the status bar is already on, so `setStatusBarDisabled` is not the answer; a notification listener cannot cancel system notifications; possibly `DevicePolicyManager.setLockTaskFeatures`/lock task hides it only in kiosk mode). If nothing works, document it and let the app dismiss it where possible. Low priority.
+
 ### Dial home: telemetry, turn records and logs         status: tested-vm (turns, logs and missing features seen on the Athena server; hold and check_update steering not yet exercised)
 Ask (Hebrew, as he would say it): none; this is the owner's view of the deployment.
 What should happen: the PC registers with the owner's home server once (enrolment token, its own P-256 key), then sends a signed heartbeat every few minutes (version, health, turns and tokens today, last error) and uploads each finished turn record and the interesting log lines. The server keeps a year and shows a small web page per client: heartbeats, turns (transcript, reply, tool calls, usage), logs, and the list of requests the agent could not fulfil. The heartbeat reply can hold updates or ask for an immediate update check.
