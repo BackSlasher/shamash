@@ -16,7 +16,7 @@ private class FakeMemory : UpdateMemory {
     override var installedVersion: String? = null
     override var installedAtMs = 0L
     override fun markPending(version: String, atMs: Long) { pendingVersion = version; pendingAtMs = atMs }
-    override fun clearPending() { pendingVersion = null }
+    override fun clearPending() { pendingVersion = null; pendingAtMs = 0L }
     override fun markInstalled(version: String, atMs: Long) { installedVersion = version; installedAtMs = atMs }
 }
 

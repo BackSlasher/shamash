@@ -56,6 +56,15 @@
             android:name=".update.UpdateResultReceiver"
             android:exported="false" />
 
+        <!-- Brings the app back after a self-update (the system does not restart it). -->
+        <receiver
+            android:name=".update.PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".kiosk.ShamashAdminReceiver"
             android:exported="true"

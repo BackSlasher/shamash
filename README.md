@@ -203,6 +203,8 @@ Without device owner the app is an ordinary app: it hides the system bars (immer
 
 Lock task blocks the "Allow USB debugging?" dialog and the app has no other way out, so there are three ways back in, in order of preference. Long-pressing the power button shows the power menu (Power off / Restart) even while pinned; the three-finger 5 s hold (maintenance menu, "Leave kiosk") remains the way to unpin.
 
+When the app is device owner, the preferred way out for good is the maintenance menu's **Release device owner** (red button, shown only while owner, behind a confirmation page): it re-enables the keyguard and status bar, empties the lock-task allowlist, clears the three user restrictions and the persistent HOME preference, calls `clearDeviceOwnerApp`, logs `kiosk: device owner released` and relaunches the app as an ordinary one. `ADB_ENABLED` is left on. It works on release builds, where `dpm remove-active-admin` refuses. After it, `adb uninstall` works; to become owner again run `dpm set-device-owner` over adb while no account is on the phone.
+
 1. **Maintenance menu (three-finger hold).** Hold three or more fingers on the screen for 5 seconds. The phone buzzes and the full-screen maintenance menu opens (see "Maintenance menu" below); an ordinary tap never opens it. "Leave kiosk" in that menu (only shown while lock task is active, asks to confirm) stops lock task and shows "maintenance mode - kiosk unlocked" at the bottom. Then unplug and replug USB so the "Allow USB debugging" dialog appears, and tick "Always allow from this computer". The app stays unlocked until the process restarts (reinstall or reboot re-locks).
 2. **Safe mode.** Reboot: hold Power + Volume Down for about 10-20 s until Fastboot Mode shows, choose "Start" (or power off and on). While the boot animation runs, hold Volume Down until "Safe mode" shows in the corner. Third-party apps, including Shamash, are disabled there, so Settings and adb work. Reboot normally afterwards.
 3. **Factory reset from recovery (last resort).** Hold Power + Volume Down until Fastboot Mode shows, use the volume keys to select "Recovery Mode", press Power. At "No command" hold Power and press Volume Up once. Pick "Wipe data/factory reset", confirm, then "Reboot system now".
@@ -242,7 +244,7 @@ adb uninstall net.backslasher.shamash      # optional
 
 If the lock task is still active after this, press Home or run `force-stop` again. The persistent HOME preference is cleared together with the owner; the phone then asks for a launcher again. Policies applied while owner (status bar, keyguard, restrictions, stay-awake) are lifted when the owner is removed.
 
-A release build is not `testOnly`, so `remove-active-admin` refuses it: the only way out is a factory reset. The app sets `DISALLOW_FACTORY_RESET`, which blocks the Settings route; the recovery-menu route (Power + Volume Down into the bootloader, Recovery, "Wipe data/factory reset") still works with that restriction set, verified during the 2026-11-25 lockout. Use the debug build while iterating.
+A release build is not `testOnly`, so `remove-active-admin` refuses it. Its way out is the maintenance menu's "Release device owner" (see Escape hatches); without that, only a factory reset. The app sets `DISALLOW_FACTORY_RESET`, which blocks the Settings route; the recovery-menu route (Power + Volume Down into the bootloader, Recovery, "Wipe data/factory reset") still works with that restriction set, verified during the 2026-11-25 lockout. Use the debug build while iterating.
 
 ## Release and updates (Obtainium)
 
@@ -256,6 +258,17 @@ SHAMASH_VERSION_NAME=0.2.0 SHAMASH_VERSION_CODE=2 tools/release.sh --publish   #
 ```
 
 The script refuses to run when `jj diff` shows uncommitted changes. `SHAMASH_VERSION_CODE` must increase with every release. Push `main` first: the tag is created on the default branch's head on GitHub.
+
+### Self-update under device owner
+
+When the app is device owner it updates itself through `PackageInstaller`, no tap needed (`update/` package).
+
+- It reads GitHub Releases (`/repos/BackSlasher/shamash/releases/latest`, the `shamash-<version>.apk` asset) at start (after a minute) and every 6 hours, and downloads a newer version once into `cacheDir/updates/` (older files are deleted).
+- **Gate.** It installs only when: the app is device owner; the APK's versionCode is above the running one; the APK's signing certificate equals the running app's own (a debug build only ever installs debug builds, the release key is never swapped); the local time is 03:00-05:00; the session is idle (nothing recording, working or speaking; the error screen counts as idle). A downloaded candidate is re-checked every 15 minutes so the night window is hit. The menu's **Update now** skips only the window.
+- After the install the system kills the process; a `MY_PACKAGE_REPLACED` receiver starts the app again (device owner only) and the new version reports `installed <v> at <time>`. Without that receiver the launcher stays in front (seen on the emulator).
+- **Logs and state.** Every step logs one line `update: ...` with tag `Shamash` (`adb logcat -s Shamash | grep update:`). The state (`idle` / `downloaded <v>` / `installed <v> at <time>` / `failed <why>`) is the Status page's "Update" row and the `update` field of the phone heartbeat (`docs/home-protocol.md`). GitHub unreachable or rate limited is `failed <why>`; the next period retries. Without device owner the install is refused (`update: failed not device owner`, or `needs user action (not device owner)` from the installer); nothing ever shows on the grandfather's screen.
+- **Debug feed.** `./build.sh assembleDebug -PupdateFeedUrl=http://10.0.2.2:18000/latest.json -PtestOnly=false` (env `SHAMASH_UPDATE_FEED_URL`) reads the feed from the host instead of GitHub; the JSON needs `tag_name` (`v9.0.2`) and an asset `shamash-9.0.2.apk` with `browser_download_url`. Release builds ignore the property and refuse any non-`https://` feed or APK URL.
+- **UPDATE broadcast (debug builds).** `adb shell am broadcast -a net.backslasher.shamash.UPDATE -p net.backslasher.shamash` runs "Update now" and logs `update: UPDATE result: ...`.
 
 Published so far:
 
@@ -297,12 +310,13 @@ Three fingers for 5 seconds on the main screen. Owner-facing, English, large but
 | Wi-Fi & internet | Android's internet panel (falls back to the Wi-Fi settings) |
 | Pair with PC | scan the QR code, or enter home URL and code |
 | Refresh PC address | fetches the PC record now and shows the result inline |
-| Status | app version, paired PC name and id, addresses, port, first 8 characters of the pin, record age, last home contact and error, battery and charging, device-owner and lock-task flags, Wi-Fi name if Android lets the app read it |
+| Status | app version, paired PC name and id, addresses, port, first 8 characters of the pin, record age, last home contact and error, battery and charging, device-owner and lock-task flags, the update state, Wi-Fi name if Android lets the app read it |
 | Test speaker | plays the bundled "not charging" clip at the current media volume |
-| Check for updates | starts Obtainium (`dev.imranr.obtainium`) if installed, else says so |
+| Check for updates | starts Obtainium (`dev.imranr.obtainium`) if installed, else says so. While the app is device owner it reads **Update now** instead: checks GitHub, downloads and installs a newer release at once (no night window) and shows the result inline |
 | Android settings | the system Settings app |
 | Unpair | after confirmation, deletes `pairing.json` and the cached record |
 | Leave kiosk | after confirmation, stops lock task (only while it is active) |
+| Release device owner | only while the app is device owner; after confirmation, undoes the kiosk policies and gives up device owner (see Escape hatches), then the app relaunches as an ordinary app |
 | Restart app | relaunches the app in a fresh process |
 | Close | back to the main screen |
 
@@ -320,6 +334,8 @@ Debug builds only (release builds blank these): `./build.sh assembleDebug -PpcLi
 | `-Pstandalone=true` | an unpaired phone uses ElevenLabs directly (needs `ELEVENLABS_KEY`); otherwise the key is not needed |
 | `-PpcLinkUrl`, `-PpcLinkToken`, `-PpcLinkPin` (`SHAMASH_PC_LINK_URL`, `SHAMASH_LINK_TOKEN`, `SHAMASH_LINK_PIN`) | debug override, see above |
 | `-PfakeTranscriber=true` | debug APK that never calls ElevenLabs |
+| `-PupdateFeedUrl` (`SHAMASH_UPDATE_FEED_URL`) | debug only: the self-update feed (GitHub "latest release" JSON shape); empty means GitHub. Release builds blank it |
+| `-PtestOnly=false` (`SHAMASH_TEST_ONLY`) | debug only: build the debug APK without `android:testOnly`, which the self-updater needs (the system refuses to install a testOnly APK from a session) |
 | `SHAMASH_VERSION_NAME`, `SHAMASH_VERSION_CODE`, `SHAMASH_KEYSTORE_*` | release versioning and signing |
 
 Earlier verification notes (2026-11-26/27, plain `ws://` era): the Windows VM round trip, the first real Claude turns and the Obtainium install test on the Pixel 7 Pro are recorded in `pc/README.md` and `docs/tasks.md`. The phone was put back on the debug build and is **not** device owner at the moment; Obtainium is still installed and tracking the repo. The pairing, signing, pinning and maintenance menu described here are tested by unit tests only, not yet on a phone.
@@ -350,7 +366,7 @@ Two things to know before the first Obtainium install (seen 2026-11-27, "failure
 - A debug build loaded over adb is signed with the debug key; the release APK with the release key. Android refuses to update one with the other, so uninstall the debug build once (`adb uninstall net.backslasher.shamash`) before the first Obtainium install. After that Obtainium updates cleanly.
 - The release build only talks to a PC if `SHAMASH_PC_LINK_URL` (a `wss://` address) was set in `.env` when `tools/release.sh` ran; without it the APK is the standalone speech-to-text demo. For VM testing keep the debug link build (`./build.sh assembleDebug -PpcLinkUrl=ws://<host>:8777/`), which is the only one that may use plain `ws://`.
 
-Obtainium cannot install silently on a stock phone: without Shizuku or root it downloads the APK and shows a notification, and someone taps Install. That is acceptable for the POC phone. Prompt-free updates are the device-owner self-update design in the "PC side" notes, where the app installs its own APK through `PackageInstaller`.
+Obtainium cannot install silently on a stock phone: without Shizuku or root it downloads the APK and shows a notification, and someone taps Install. That is acceptable for the POC phone. Prompt-free updates come from the app itself once it is device owner (next section); Obtainium then stays as the fallback for a phone that is not owner.
 
 ## Device test checklist
 

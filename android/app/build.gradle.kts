@@ -90,8 +90,10 @@ android {
 
     buildTypes {
         debug {
-            // testOnly lets device owner be removed over adb; install with `adb install -t`.
-            manifestPlaceholders["testOnly"] = "true"
+            // testOnly lets device owner be removed over adb; install with `adb install -t`. A testOnly APK
+            // cannot be installed by the self-updater (INSTALL_FAILED_TEST_ONLY), so the emulator test of the
+            // update builds with -PtestOnly=false (env SHAMASH_TEST_ONLY=false).
+            manifestPlaceholders["testOnly"] = config("SHAMASH_TEST_ONLY") ?: config("testOnly") ?: "true"
         }
         release {
             manifestPlaceholders["testOnly"] = "false"

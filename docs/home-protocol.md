@@ -156,9 +156,10 @@ record fails the turn fails (grey error) and the refresh runs in the background 
 ### `POST /api/phones/heartbeat` (signed by the phone)
 
 Request: `{ "version": "0.1.26", "uptimeSeconds": 123, "battery": { "level": 71, "charging": true } | null,
-"lastError": { "at": "...", "stage": "link|home|audio", "message": "..." } | null }`
+"lastError": { "at": "...", "stage": "link|home|audio", "message": "..." } | null,
+"update": "idle|downloaded <v>|installed <v> at <ISO time>|failed <why>" }`
 Response `200`: `{ "serverTime": "..." }`. Every 5 minutes and at start. This is how the owner sees the phone's
-battery while nobody presses the button (the per-turn report in the link `hello` stays).
+battery while nobody presses the button (the per-turn report in the link `hello` stays). `update` is the phone's self-update state (optional; the server ignores fields it does not know and does not store this one yet).
 
 ### UI
 

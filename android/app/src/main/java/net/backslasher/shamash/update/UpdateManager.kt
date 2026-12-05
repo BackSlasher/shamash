@@ -64,10 +64,11 @@ class UpdateManager(
         val m = deps.memory
         val pending = m.pendingVersion
         if (pending != null) {
+            val at = m.pendingAtMs
             m.clearPending()
             if (Version.compare(pending, deps.runningVersion) == 0) {
-                m.markInstalled(pending, m.pendingAtMs)
-                val s = UpdateState.Installed(pending, m.pendingAtMs)
+                m.markInstalled(pending, at)
+                val s = UpdateState.Installed(pending, at)
                 log(s.text)
                 return s
             }

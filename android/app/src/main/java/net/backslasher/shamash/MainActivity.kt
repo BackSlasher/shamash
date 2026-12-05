@@ -143,7 +143,12 @@ class MainActivity : ComponentActivity() {
             try { stopLockTask() } catch (_: Exception) { }
             val ok = KioskPolicy.release(this@MainActivity)
             viewModel.setNotice(if (ok) "Released; restarting." else "Release failed; see the log (kiosk: ...).")
-            if (ok) restartApp()
+            // Not restartApp(): its alarm-started launch is a background start, which only a device owner may
+            // do, and the owner flag is gone by now. This activity is in front, so start the fresh one directly.
+            if (ok) {
+                startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                finish()
+            }
         }
         override fun restartApp() = this@MainActivity.restartApp()
         override fun close() { menuOpen = false; viewModel.setNotice(null) }
