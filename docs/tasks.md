@@ -348,14 +348,14 @@ Confirmation needed: none.
 Seed data for the VM: a folder with 150 PDFs of 1-3 MB (generated) plus the existing dedup seed.
 Done when: the scenario's turn with that folder completes with a reply and the phone test (emulator, `tools/pclink`) shows no timeout at 90 s of tool time; the plan file is in front.
 
-### What time is it                                      status: built (unit tests; VM scenario not written, the web-search scenarios do not ask the time)
+### What time is it                                      status: tested-vm (0.1.36: date and time as the last system block, Hebrew weekday; prompt rule to answer without a tool; covered by unit tests and the suite run, no dedicated scenario)
 Ask: "מה השעה?" (asked on the emulator sanity turn 2026-12-01; the model filed a missing feature)
 What should happen: the system prompt carries the PC's current local date and time at the start of every turn (the Hebrew weekday and date too), so "מה השעה", "איזה יום היום" and "מה התאריך" are answered without a tool; nothing is logged as missing.
 Must never: guess the time from training data.
 Spoken result: "השעה שבע ורבע בערב, יום שני".
 Done when: a scenario asks the time and no tool is called and no missing feature is filed.
 
-### Web search for fact questions                       status: built (built 2026-12-05, unit tests green; VM scenarios `web-search-fact` and `web-search-not-for-documents` written, not run; owner 2026-12-05: "add it to the queue"; pair with "What time is it")
+### Web search for fact questions                       status: tested-vm (0.1.36: Anthropic server-side `web_search_20260209`, max 2 per turn, prompt rule, "בדקתי" prefix, searches recorded as tool calls; scenarios `web-search-fact` and `web-search-not-for-documents` pass on the VM, suite 23/23)
 Ask (Hebrew, as he would say it): "כמה טביעות חותם למלך ידועות היום?", "מה מקור המילה Score?", "מה פורסם לאחרונה על החותם לשלמית?"
 What should happen: the Claude request carries Anthropic's server-side web search tool (`web_search_20260209` for the current model; no page fetching, no scraping code), capped at 2 searches per turn. Prompt rule: search only for facts the model is not sure of, for recent events, or when he asks to check; never for his documents or mail, which stay on the PC; when a search was used, say so in one word ("בדקתי") and give the answer in the same short spoken style, no URLs read aloud. The turn record lists the searches like tool calls (query, ms) so the server shows them. The system prompt also carries the current date and time (the "What time is it" item), so "last month" and "today" make sense.
 Touches: `pc/Shamash.Pc.Core/Conversation.cs` (tool list, prompt), the Anthropic client (server tool blocks in the response, citations ignored for speech), turn record.
@@ -365,7 +365,7 @@ Confirmation needed: none.
 Seed data for the VM: none.
 Done when: a VM scenario asking a recent-fact question shows one search in the record and "בדקתי" in the reply; a question about the open document shows no search; unit tests cover parsing of server-tool blocks.
 
-### Phone: say "nothing heard"                           status: backlog (seen 2026-12-05 in the server data: 7 empty turns, three in a row on 2026-12-04, after which he stopped using it alone)
+### Phone: say "nothing heard"                           status: built (0.1.36: ErrorKind.NOTHING_HEARD "לא שמעתי, נסה שוב" shown 3 s and a bundled clip `nothing_heard.mp3` played on an empty transcript, double taps included; PC turn record carries `audioMs`; unit-tested both sides, emulator smoke only, real-phone check pending)
 Ask: none; app behaviour. He presses, nothing is transcribed (a double tap, a hold, or too quiet), and the phone silently returns to the idle button.
 What should happen: when the transcript comes back empty the phone shows and says "לא שמעתי, נסה שוב" (grey, like an error, 3 s), then idle. The PC adds the recording length (ms of audio received) to the turn record so an empty turn can be told apart on the server: 400 ms = a double tap, 6 s of silence = a mic or volume problem. Ask him how he presses; if he holds while speaking, `ShamashConfig.triggerMode = HOLD` is the fix.
 Touches: phone SessionController and screen, PC turn record (`audioMs`), docs/link-protocol.md if the phone needs a signal (it already sees the empty transcript).
@@ -462,7 +462,7 @@ Confirmation needed: none.
 Seed data for the VM: the seed documents from `tools/seed-docs/gen.py`, including the tracked-revisions docx.
 Done when: `tools/winvm/scenarios/run.sh` restores win11-office, installs the build, runs the scenarios and prints pass/fail; a COM-level script suite calls each Office tool directly.
 
-### PC updates itself on a machine that is off at night   status: specified (found 2026-12-05: his PC is on ~07:00-22:00; it sat on 0.1.27 for four days holding a downloaded 0.1.29; owner: "if missed window do asap")
+### PC updates itself on a machine that is off at night   status: built (0.1.34: missed-window idle rule, re-check while waiting; 0.1.35: 48 h hard rule with first-seen persisted; unit-tested; the real proof is his PC fetching 0.1.35 by itself on 2026-12-06)
 Ask (owner): "is it fully unattended now?" Not the PC: the only install rule is the 03:00-05:00 window, and his PC is off then. The update loop also never re-checked while waiting, so it held 0.1.29 for days while 0.1.33 was out.
 What should happen: the check still runs at start and every 6 h and downloads a newer version. A downloaded update is applied when either (a) the local time is in the window (as today), or (b) the window was missed and the PC is idle: missed = the service started after the end of the most recent window (so it was not running during it); idle = the service has been up 15 min, the last turn ended 30 min ago or more (or none), and no phone link is connected. A PC that runs through the night never counts as missed and keeps today's behaviour. (c) Hard rule (owner 2026-12-05: "48h we update whatever; a home visit is more annoying than disruption"): an update first seen 48 h ago or more is applied at the next moment no turn is in progress, whatever the window or idle state. First-seen time per version is persisted (`%LocalAppData%\Shamash\update-seen.json`) so daily power-offs do not reset it; `SHAMASH_UPDATE_HARD_MINUTES` (default 2880) overrides it for tests. Status text: `0.1.35 downloaded, pending 50 h, installing at the next quiet moment`. While waiting, the loop re-checks every 6 h (and on the home server's `check_update`) and switches to a newer download if one appears. The status text says what it waits for: `0.1.34 downloaded, waiting for the 03:00-05:00 window` or `0.1.34 downloaded, window missed, waiting for 30 min idle (last turn 12 min ago)`. `SHAMASH_UPDATE_IDLE_MINUTES` and `SHAMASH_UPDATE_WARMUP_MINUTES` override the two thresholds for tests. The home heartbeat already carries the update state text.
 Touches: `pc/Shamash.Pc.Core/UpdateService.cs`, `ServiceStatus` (idle signals: LastTurnAt, phone link connected, service start time), a new pure `UpdateRule` next to `UpdateWindow` (unit-tested), `pc/README.md` "self-update".
@@ -472,7 +472,7 @@ Confirmation needed: none.
 Seed data for the VM: none.
 Done when: unit tests cover the rule with a fake clock (in window → apply; started before the window, now after it → wait for the next window; started after the window, idle 30 min, no phone → apply; phone connected → wait; turn 10 min ago → wait; up 5 min → wait); on the VM, with the thresholds shortened by the env vars, a service installed from one published release applies the next published release by itself outside the window, and the log says why.
 
-### Phone: wireless debugging back after every boot      status: specified (found 2026-12-05 on his phone: after the reboot it stayed off; the owner turned it on from the menu)
+### Phone: wireless debugging back after every boot      status: tested-emulator (0.1.36: WifiWatcher re-asserts adb_wifi_enabled on Wi-Fi connect; emulator airplane-mode toggle left the setting at 1 with "adb: wireless debugging turned on (wifi connected)")
 Ask (owner): adb over Wi-Fi without touching the phone.
 What should happen: `AdbKeeper.ensureOn` runs at start (as now) and again whenever Wi-Fi becomes connected (ConnectivityManager network callback with TRANSPORT_WIFI, registered for the app's lifetime), with the 1.5 s re-check; at boot the app starts before Wi-Fi is up and Android reverts the setting while there is no Wi-Fi. Log `adb: wireless debugging turned on (wifi connected)`.
 Touches: `kiosk/AdbKeeper.kt`, MainActivity or a small lifecycle-bound helper.
