@@ -28,6 +28,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
+import net.backslasher.shamash.kiosk.AdbKeeper
+import net.backslasher.shamash.kiosk.AdbWifiState
 import net.backslasher.shamash.kiosk.DeviceInfo
 import net.backslasher.shamash.kiosk.KioskPolicy
 import net.backslasher.shamash.kiosk.ScreenKeeper
@@ -132,6 +134,37 @@ class MainActivity : ComponentActivity() {
             }
         }
         override fun androidSettings() = openSettings(Settings.ACTION_SETTINGS)
+        override fun adbState(): String = when (val s = AdbKeeper.state(this@MainActivity)) {
+            AdbWifiState.NOT_PERMITTED -> "${s.text}. Over adb once: ${AdbKeeper.GRANT_COMMAND}"
+            else -> s.text
+        }
+        override fun adbUsbState(): String = if (AdbKeeper.usbDebugging(this@MainActivity)) "on" else "off"
+        override fun adbTurnOn() {
+            val ok = AdbKeeper.ensureOn(this@MainActivity)
+            // Android may revert it a moment later (no Wi-Fi network); say what is true after that.
+            window.decorView.postDelayed({
+                if (AdbKeeper.state(this@MainActivity) == AdbWifiState.OFF) {
+                    viewModel.setNotice("Android turned it off again. It stays off while Wi-Fi is not connected.")
+                }
+            }, AdbKeeper.RECHECK_MS + 500)
+            viewModel.setNotice(
+                when {
+                    ok -> "Wireless debugging is on."
+                    AdbKeeper.state(this@MainActivity) == AdbWifiState.NOT_PERMITTED -> "Not permitted: run the pm grant command over adb first."
+                    else -> "Could not turn it on. Android keeps it off while Wi-Fi is not connected."
+                },
+            )
+        }
+        override fun adbOpenPairingPage() {
+            val used = AdbKeeper.openPairingPage(this@MainActivity)
+            viewModel.setNotice(
+                when (used) {
+                    null -> "Could not open any settings screen."
+                    "Settings\$WirelessDebuggingActivity" -> "Opened the Wireless debugging page."
+                    else -> "Opened Android settings ($used). Scroll to Wireless debugging, tap it, then \"Pair device with pairing code\"."
+                },
+            )
+        }
         override fun unpair() = viewModel.unpair()
         override fun leaveKiosk() {
             maintenanceUnlocked = true
@@ -175,6 +208,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         KioskPolicy.applyIfDeviceOwner(this) // before the permission check: it pre-grants the microphone
+        AdbKeeper.ensureOn(this) // needs only WRITE_SECURE_SETTINGS, not device owner; never throws
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         screenKeeper.start()

@@ -411,7 +411,7 @@ Spoken result: none.
 Confirmation needed: the confirmation page.
 Done when: a unit test covers the undo list; on the emulator a device-owner debug build releases itself (`dumpsys device_policy` shows no device owner), restarts as an ordinary app, and `adb uninstall` then works; `set-device-owner` afterwards makes it owner again.
 
-### Keep adb reachable for future visits                 status: specified (owner 2026-12-05: "how can we ensure we have it for future visits?")
+### Keep adb reachable for future visits                 status: tested-emulator (Android 14 emulator: no grant shows "not permitted" with the pm grant hint; after pm grant a restart sets adb_wifi_enabled back to 1 once the network is allowed; the pairing page opens Developer options via ACTION_APPLICATION_DEVELOPMENT_SETTINGS; not yet on the phone)
 Ask (owner): adb must still work on the next visit, and ideally from home over the VPN, without touching the phone's settings.
 What should happen: three things, two of them one-time adb commands on the visit and one in the app.
 1. `adb shell settings put global adb_allowed_connection_time 0`: Android forgets an adb authorisation after 7 days without use; 0 turns that timeout off (the "Disable adb authorization timeout" developer option). The authorised keys then stay until the phone is reset.

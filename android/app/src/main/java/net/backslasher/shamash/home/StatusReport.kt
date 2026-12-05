@@ -14,6 +14,8 @@ data class StatusInputs(
     val nowMs: Long,
     /** [net.backslasher.shamash.update.UpdateState.text]. */
     val update: String = "idle",
+    /** [net.backslasher.shamash.kiosk.AdbWifiState.text]. */
+    val adbWifi: String = "unknown",
 )
 
 object StatusReport {
@@ -51,6 +53,7 @@ object StatusReport {
             add("Device owner" to if (i.deviceOwner) "yes" else "no")
             add("Lock task" to "${if (i.lockTaskActive) "active" else "not active"} (configured: ${if (i.lockTaskConfigured) "on" else "off"})")
             add("Update" to i.update)
+            add("Wireless debugging" to i.adbWifi)
             add("Wi-Fi" to (i.wifiSsid ?: "not readable"))
         }
     }

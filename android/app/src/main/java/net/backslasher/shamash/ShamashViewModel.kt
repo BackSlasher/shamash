@@ -32,6 +32,7 @@ import net.backslasher.shamash.home.PairingStore
 import net.backslasher.shamash.home.StatusInputs
 import net.backslasher.shamash.home.StatusReport
 import net.backslasher.shamash.home.WifiName
+import net.backslasher.shamash.kiosk.AdbKeeper
 import net.backslasher.shamash.kiosk.KioskPolicy
 import net.backslasher.shamash.link.LinkMode
 import net.backslasher.shamash.core.ShamashState
@@ -172,6 +173,7 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
                 wifiSsid = WifiName.read(ctx),
                 nowMs = System.currentTimeMillis(),
                 update = updateManager.state.value.text,
+                adbWifi = AdbKeeper.state(ctx).text,
             ),
         )
     }

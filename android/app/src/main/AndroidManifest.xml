@@ -13,6 +13,9 @@
     <!-- Self-update under device owner: committing a PackageInstaller session needs it. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Lets the app turn wireless debugging back on after a reboot. Not grantable by the user: `pm grant` over adb. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+
     <!-- Package visibility for "Check for updates" (starts Obtainium when installed). -->
     <queries>
         <package android:name="dev.imranr.obtainium" />

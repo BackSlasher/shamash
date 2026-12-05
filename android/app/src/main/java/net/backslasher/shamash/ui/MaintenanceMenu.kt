@@ -49,6 +49,10 @@ interface MaintenanceActions {
     fun testSpeaker()
     fun checkUpdates()
     fun androidSettings()
+    fun adbState(): String
+    fun adbUsbState(): String
+    fun adbTurnOn()
+    fun adbOpenPairingPage()
     fun unpair()
     fun leaveKiosk()
     fun releaseDeviceOwner()
@@ -56,7 +60,7 @@ interface MaintenanceActions {
     fun close()
 }
 
-private enum class Page { MENU, PAIR, STATUS, CONFIRM_UNPAIR, CONFIRM_LEAVE, CONFIRM_RELEASE }
+private enum class Page { MENU, PAIR, STATUS, ADB, CONFIRM_UNPAIR, CONFIRM_LEAVE, CONFIRM_RELEASE }
 
 private val Bg = Color(0xFF10131A)
 private val ButtonBg = Color(0xFF26324A)
@@ -81,6 +85,7 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
                 Page.MENU -> "Maintenance"
                 Page.PAIR -> "Pair with PC"
                 Page.STATUS -> "Status"
+                Page.ADB -> "Wireless debugging"
                 Page.CONFIRM_UNPAIR -> "Unpair?"
                 Page.CONFIRM_LEAVE -> "Leave kiosk?"
                 Page.CONFIRM_RELEASE -> "Release device owner?"
@@ -97,6 +102,7 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
                 Btn("Test speaker") { actions.testSpeaker() }
                 Btn(if (actions.deviceOwner) "Update now" else "Check for updates") { actions.checkUpdates() }
                 Btn("Android settings") { actions.androidSettings() }
+                Btn("Wireless debugging") { page = Page.ADB }
                 Btn("Unpair", Danger) { page = Page.CONFIRM_UNPAIR }
                 if (actions.lockTaskActive) Btn("Leave kiosk", Danger) { page = Page.CONFIRM_LEAVE }
                 if (actions.deviceOwner) Btn("Release device owner", Danger) { page = Page.CONFIRM_RELEASE }
@@ -113,6 +119,16 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
                         Body(v, Fg, 20)
                     }
                 }
+                Btn("Back") { page = Page.MENU }
+            }
+            Page.ADB -> {
+                // Re-read after each action (the notice changes with it).
+                val shown = remember(notice) { actions.adbState() }
+                val usb = remember(notice) { actions.adbUsbState() }
+                Body("Wireless debugging: $shown")
+                Body("USB debugging: $usb")
+                Btn("Turn on") { actions.adbTurnOn() }
+                Btn("Open pairing page") { actions.adbOpenPairingPage() }
                 Btn("Back") { page = Page.MENU }
             }
             Page.CONFIRM_UNPAIR -> {

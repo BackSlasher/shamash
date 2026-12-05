@@ -209,6 +209,28 @@ When the app is device owner, the preferred way out for good is the maintenance 
 2. **Safe mode.** Reboot: hold Power + Volume Down for about 10-20 s until Fastboot Mode shows, choose "Start" (or power off and on). While the boot animation runs, hold Volume Down until "Safe mode" shows in the corner. Third-party apps, including Shamash, are disabled there, so Settings and adb work. Reboot normally afterwards.
 3. **Factory reset from recovery (last resort).** Hold Power + Volume Down until Fastboot Mode shows, use the volume keys to select "Recovery Mode", press Power. At "No command" hold Power and press Volume Up once. Pick "Wipe data/factory reset", confirm, then "Reboot system now".
 
+### Keeping adb for later visits
+
+Two one-time commands, run over adb on the visit while it is connected:
+
+```
+adb shell settings put global adb_allowed_connection_time 0
+adb shell pm grant net.backslasher.shamash android.permission.WRITE_SECURE_SETTINGS
+```
+
+- `adb_allowed_connection_time 0` turns off Android's 7-day authorisation timeout (the "Disable adb authorization timeout" developer option), so a laptop that has been authorised stays authorised until the phone is reset.
+- `WRITE_SECURE_SETTINGS` lets the app switch wireless debugging back on at every start (`adb: wireless debugging turned on` in the log). The device-owner API cannot do that, and Android turns it off at every reboot. The grant survives reboots and updates; it is not needed for the device-owner policies and the app starts fine without it.
+
+A later visit, on the house Wi-Fi: Maintenance, **Wireless debugging**, **Open pairing page** (Android's Developer options: scroll to Wireless debugging and tap it). That page shows the IP address and port, and, under "Pair device with pairing code", a one-time code. Then on the laptop:
+
+```
+adb pair <ip:port of the pairing dialog> <code>   # once per laptop
+adb mdns services                                  # finds the phone's connect port
+adb connect <ip:port>
+```
+
+The connect port changes on every boot (and when wireless debugging is toggled), so look it up again each visit. The first time on a new Wi-Fi network Android asks on the phone "Allow wireless debugging on this network?" (tick "Always allow"); until someone taps Allow the setting is switched straight back off. The maintenance menu's Wireless debugging page and the Status page show on / off / not permitted.
+
 ## Pull recordings
 
 ```
@@ -314,6 +336,7 @@ Three fingers for 5 seconds on the main screen. Owner-facing, English, large but
 | Test speaker | plays the bundled "not charging" clip at the current media volume |
 | Check for updates | starts Obtainium (`dev.imranr.obtainium`) if installed, else says so. While the app is device owner it reads **Update now** instead: checks GitHub, downloads and installs a newer release at once (no night window) and shows the result inline |
 | Android settings | the system Settings app |
+| Wireless debugging | a page with the state (on / off / not permitted, with the `pm grant` command), USB debugging on/off, **Turn on** (writes `adb_wifi_enabled`, needs the grant) and **Open pairing page** (Android's Developer options, where the port and the pairing code are shown) |
 | Unpair | after confirmation, deletes `pairing.json` and the cached record |
 | Leave kiosk | after confirmation, stops lock task (only while it is active) |
 | Release device owner | only while the app is device owner; after confirmation, undoes the kiosk policies and gives up device owner (see Escape hatches), then the app relaunches as an ordinary app |

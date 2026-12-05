@@ -29,4 +29,10 @@ class StatusReportTest {
         assertEquals("downloaded 1.1", rows["Update"])
         assertEquals("idle", StatusReport.rows(StatusInputs("1.0", null, null, true, false, false, null, 0)).toMap()["Update"])
     }
+
+    @Test fun showsWirelessDebugging() {
+        val rows = StatusReport.rows(StatusInputs("1.0", null, null, true, false, false, null, 0, adbWifi = "not permitted")).toMap()
+        assertEquals("not permitted", rows["Wireless debugging"])
+        assertEquals("unknown", StatusReport.rows(StatusInputs("1.0", null, null, true, false, false, null, 0)).toMap()["Wireless debugging"])
+    }
 }
