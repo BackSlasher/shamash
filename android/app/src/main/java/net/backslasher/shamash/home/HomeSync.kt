@@ -22,6 +22,7 @@ class HomeSync(
     private val appVersion: String,
     private val battery: () -> BatteryReading?,
     private val uptimeSeconds: () -> Long,
+    private val update: () -> String? = { null },
     private val refreshEveryMs: Long = 10 * 60_000L,
     private val heartbeatEveryMs: Long = 5 * 60_000L,
     private val minRefreshGapMs: Long = 20_000L,
@@ -67,7 +68,7 @@ class HomeSync(
             while (true) {
                 if (store.current != null) {
                     try {
-                        client.heartbeat(appVersion, uptimeSeconds(), battery(), lastError)
+                        client.heartbeat(appVersion, uptimeSeconds(), battery(), lastError, update())
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {

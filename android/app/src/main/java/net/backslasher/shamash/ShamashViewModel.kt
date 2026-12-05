@@ -34,6 +34,14 @@ import net.backslasher.shamash.home.StatusReport
 import net.backslasher.shamash.home.WifiName
 import net.backslasher.shamash.kiosk.KioskPolicy
 import net.backslasher.shamash.link.LinkMode
+import net.backslasher.shamash.core.ShamashState
+import net.backslasher.shamash.update.ApkInspector
+import net.backslasher.shamash.update.ReleaseFeed
+import net.backslasher.shamash.update.UpdateClient
+import net.backslasher.shamash.update.UpdateDeps
+import net.backslasher.shamash.update.UpdateInstaller
+import net.backslasher.shamash.update.UpdateManager
+import net.backslasher.shamash.update.UpdateStore
 import okhttp3.OkHttpClient
 
 /** Holds the controller so rotation or recreation does not kill a session. Hand-built dependency graph. */
@@ -64,6 +72,7 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
         appVersion = BuildConfig.VERSION_NAME,
         battery = { battery.reading },
         uptimeSeconds = { (System.nanoTime() - startedAtNanos) / 1_000_000_000L },
+        update = { updateManager.state.value.text },
     )
 
     /** The pairing, null while unpaired. */
@@ -96,7 +105,6 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         Log.i("Shamash", "link: mode=${mode()::class.java.simpleName}")
-        sync.start()
     }
 
     // ---- maintenance menu actions; results show inline through [notice] ----
@@ -163,6 +171,7 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
                 lockTaskConfigured = config.lockTask,
                 wifiSsid = WifiName.read(ctx),
                 nowMs = System.currentTimeMillis(),
+                update = updateManager.state.value.text,
             ),
         )
     }
@@ -187,6 +196,50 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
             ElevenLabsSpeaker(BuildConfig.ELEVENLABS_KEY, config, OkHttpClient())
         },
     )
+
+    /** Self-update under device owner (see README "Self-update under device owner"). */
+    val updateManager: UpdateManager = run {
+        val ctx: android.content.Context = app
+        val client = UpdateClient(
+            dir = File(app.cacheDir, "updates"),
+            feedUrl = ReleaseFeed.feedUrl(BuildConfig.UPDATE_FEED_URL, BuildConfig.DEBUG),
+            userAgent = "shamash-phone/${BuildConfig.VERSION_NAME}",
+            debugBuild = BuildConfig.DEBUG,
+        )
+        val installer = UpdateInstaller(ctx)
+        val own = ApkInspector.own(ctx)
+        UpdateManager(
+            scope = viewModelScope,
+            deps = UpdateDeps(
+                runningVersion = BuildConfig.VERSION_NAME,
+                runningCode = own.versionCode,
+                isDeviceOwner = { KioskPolicy.isDeviceOwner(ctx) },
+                // Error counts as idle: it is a screen waiting for a tap, nothing is recording, working or speaking.
+                sessionIdle = { controller.model.value.state.let { it == ShamashState.IDLE || it == ShamashState.ERROR } },
+                fetchLatest = client::fetchLatest,
+                download = client::download,
+                inspect = { ApkInspector.inspect(ctx, it) },
+                own = { ApkInspector.own(ctx) },
+                install = installer::install,
+                nowMs = System::currentTimeMillis,
+                memory = UpdateStore(ctx),
+            ),
+        )
+    }
+
+    // Started last: the heartbeat reads the update state, and the idle check reads the controller.
+    init {
+        updateManager.start()
+        sync.start()
+    }
+
+    /** The maintenance menu's "Update now" (device owner only). */
+    fun updateNow() = launchAction { updateManager.updateNow() }
+
+    /** Debug broadcast: same as the menu, result in the log. */
+    fun updateNowLogged() {
+        viewModelScope.launch { Log.i("Shamash", "update: UPDATE result: ${updateManager.updateNow()}") }
+    }
 
     override fun onCleared() {
         warning.stop()

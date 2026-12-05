@@ -43,4 +43,32 @@ class KioskPolicyTest {
         assertFalse(dpm.isLockTaskPermitted(context.packageName))
         assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
     }
+
+    @Test
+    fun releaseUndoesTheLockTaskAllowlist() {
+        val admin = ComponentName(context, ShamashAdminReceiver::class.java)
+        shadowOf(dpm).setDeviceOwner(admin)
+        KioskPolicy.applyIfDeviceOwner(context, lockTask = true)
+        assertTrue(dpm.isLockTaskPermitted(context.packageName))
+
+        // Robolectric's shadow does not model clearDeviceOwnerApp (the owner flag stays), so the return value and
+        // the final step are covered on the emulator; here every step must run without throwing and undo the allowlist.
+        KioskPolicy.release(context)
+        assertFalse(dpm.isLockTaskPermitted(context.packageName))
+        assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
+    }
+
+    @Test
+    fun releaseWhenNotOwnerIsHarmless() {
+        assertTrue(KioskPolicy.release(context))
+    }
+
+    @Test
+    fun releaseClearsExactlyTheRestrictionsApplySets() {
+        // One shared list drives both directions; it must hold the three restrictions the README documents.
+        assertEquals(
+            listOf("no_factory_reset", "no_add_user", "no_system_error_dialogs"),
+            KioskPolicy.USER_RESTRICTIONS,
+        )
+    }
 }

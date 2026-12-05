@@ -12,6 +12,8 @@ data class StatusInputs(
     val lockTaskConfigured: Boolean,
     val wifiSsid: String?,
     val nowMs: Long,
+    /** [net.backslasher.shamash.update.UpdateState.text]. */
+    val update: String = "idle",
 )
 
 object StatusReport {
@@ -48,6 +50,7 @@ object StatusReport {
             add("Battery" to (i.battery?.let { "${it.level}%, ${if (it.charging) "charging" else "not charging"}" } ?: "unknown"))
             add("Device owner" to if (i.deviceOwner) "yes" else "no")
             add("Lock task" to "${if (i.lockTaskActive) "active" else "not active"} (configured: ${if (i.lockTaskConfigured) "on" else "off"})")
+            add("Update" to i.update)
             add("Wi-Fi" to (i.wifiSsid ?: "not readable"))
         }
     }

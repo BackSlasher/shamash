@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
 
     private val menuActions = object : MaintenanceActions {
         override val defaultHomeUrl: String get() = BuildConfig.HOME_URL_DEFAULT
+        override val deviceOwner: Boolean get() = KioskPolicy.isDeviceOwner(this@MainActivity)
         override val lockTaskActive: Boolean get() = !maintenance && KioskPolicy.isInLockTask(this@MainActivity)
         override fun wifi() = openSettings(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.ACTION_WIFI_SETTINGS)
         override fun scanQr() {
@@ -119,6 +120,10 @@ class MainActivity : ComponentActivity() {
         override fun statusRows() = viewModel.statusRows()
         override fun testSpeaker() = viewModel.testSpeaker()
         override fun checkUpdates() {
+            if (KioskPolicy.isDeviceOwner(this@MainActivity)) {
+                viewModel.updateNow()
+                return
+            }
             val i = packageManager.getLaunchIntentForPackage(KioskPolicy.OBTAINIUM_PACKAGE)
             if (i == null) {
                 viewModel.setNotice("Obtainium is not installed on this phone.")
@@ -133,6 +138,12 @@ class MainActivity : ComponentActivity() {
             maintenance = true
             try { stopLockTask() } catch (_: Exception) { }
             viewModel.setNotice("Kiosk left. It stays off until the app restarts.")
+        }
+        override fun releaseDeviceOwner() {
+            try { stopLockTask() } catch (_: Exception) { }
+            val ok = KioskPolicy.release(this@MainActivity)
+            viewModel.setNotice(if (ok) "Released; restarting." else "Release failed; see the log (kiosk: ...).")
+            if (ok) restartApp()
         }
         override fun restartApp() = this@MainActivity.restartApp()
         override fun close() { menuOpen = false; viewModel.setNotice(null) }
@@ -178,6 +189,7 @@ class MainActivity : ComponentActivity() {
         DebugHooks.speak = controller::speak
         DebugHooks.maintenance = { viewModel.setNotice(null); menuOpen = true }
         DebugHooks.textTurn = controller::startTextTurn
+        DebugHooks.update = viewModel::updateNowLogged
         DebugHooks.show = { state, transcript, reply ->
             PlaybackProgress.clear()
             debugModel = ScreenModel(
@@ -238,6 +250,7 @@ class MainActivity : ComponentActivity() {
         DebugHooks.speak = null
         DebugHooks.maintenance = null
         DebugHooks.textTurn = null
+        DebugHooks.update = null
         DebugHooks.show = null
         screenKeeper.stop()
         super.onDestroy()

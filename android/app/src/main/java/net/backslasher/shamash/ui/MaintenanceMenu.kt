@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 interface MaintenanceActions {
     val defaultHomeUrl: String
     val lockTaskActive: Boolean
+    val deviceOwner: Boolean
     fun wifi()
     fun scanQr()
     fun pair(homeUrl: String, code: String)
@@ -50,11 +51,12 @@ interface MaintenanceActions {
     fun androidSettings()
     fun unpair()
     fun leaveKiosk()
+    fun releaseDeviceOwner()
     fun restartApp()
     fun close()
 }
 
-private enum class Page { MENU, PAIR, STATUS, CONFIRM_UNPAIR, CONFIRM_LEAVE }
+private enum class Page { MENU, PAIR, STATUS, CONFIRM_UNPAIR, CONFIRM_LEAVE, CONFIRM_RELEASE }
 
 private val Bg = Color(0xFF10131A)
 private val ButtonBg = Color(0xFF26324A)
@@ -81,6 +83,7 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
                 Page.STATUS -> "Status"
                 Page.CONFIRM_UNPAIR -> "Unpair?"
                 Page.CONFIRM_LEAVE -> "Leave kiosk?"
+                Page.CONFIRM_RELEASE -> "Release device owner?"
             },
         )
         if (busy) Body("Working...")
@@ -92,10 +95,11 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
                 Btn("Refresh PC address") { actions.refreshPc() }
                 Btn("Status") { page = Page.STATUS }
                 Btn("Test speaker") { actions.testSpeaker() }
-                Btn("Check for updates") { actions.checkUpdates() }
+                Btn(if (actions.deviceOwner) "Update now" else "Check for updates") { actions.checkUpdates() }
                 Btn("Android settings") { actions.androidSettings() }
                 Btn("Unpair", Danger) { page = Page.CONFIRM_UNPAIR }
                 if (actions.lockTaskActive) Btn("Leave kiosk", Danger) { page = Page.CONFIRM_LEAVE }
+                if (actions.deviceOwner) Btn("Release device owner", Danger) { page = Page.CONFIRM_RELEASE }
                 Btn("Restart app") { actions.restartApp() }
                 Btn("Close") { actions.close() }
             }
@@ -119,6 +123,11 @@ fun MaintenanceMenu(actions: MaintenanceActions, notice: String?, busy: Boolean,
             Page.CONFIRM_LEAVE -> {
                 Body("Unlocks the phone until the app is restarted: the home and recents buttons work again.")
                 Btn("Leave kiosk", Danger) { actions.leaveKiosk(); page = Page.MENU }
+                Btn("Cancel") { page = Page.MENU }
+            }
+            Page.CONFIRM_RELEASE -> {
+                Body("The phone becomes an ordinary app: no HOME on boot, no self-update, lock screen back. Undo: dpm set-device-owner over adb while no account is on the phone.")
+                Btn("Release device owner", Danger) { actions.releaseDeviceOwner(); page = Page.MENU }
                 Btn("Cancel") { page = Page.MENU }
             }
         }

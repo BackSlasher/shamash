@@ -104,7 +104,7 @@ class HomeClient(
         PcFetch(updated, link != null)
     }
 
-    suspend fun heartbeat(version: String, uptimeSeconds: Long, battery: BatteryReading?, lastError: HomeError?) {
+    suspend fun heartbeat(version: String, uptimeSeconds: Long, battery: BatteryReading?, lastError: HomeError?, update: String? = null) {
         tracked {
             val body = buildJsonObject {
                 put("version", version)
@@ -112,6 +112,7 @@ class HomeClient(
                 put("battery", battery?.let {
                     buildJsonObject { put("level", it.level); put("charging", it.charging) }
                 } ?: kotlinx.serialization.json.JsonNull)
+                if (update != null) put("update", update)
                 put("lastError", lastError?.let {
                     buildJsonObject { put("at", it.atIso); put("stage", it.stage); put("message", it.message) }
                 } ?: kotlinx.serialization.json.JsonNull)

@@ -75,11 +75,7 @@ object KioskPolicy {
         // DISALLOW_SAFE_BOOT is deliberately not set: safe boot is the recovery path for the POC
         // (owner is present; in safe mode third-party apps including the device owner do not run,
         // so Settings and the adb "Allow USB debugging?" dialog are reachable).
-        for (r in listOf(
-            UserManager.DISALLOW_FACTORY_RESET,
-            UserManager.DISALLOW_ADD_USER,
-            UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS,
-        )) {
+        for (r in USER_RESTRICTIONS) {
             step("restriction $r") { dpm.addUserRestriction(admin, r) }
         }
         // The camera is only used to scan the pairing QR code (maintenance menu).
@@ -99,6 +95,35 @@ object KioskPolicy {
                 }
             }
         }
+    }
+
+    /** The user restrictions [applyIfDeviceOwner] sets and [release] clears; one list so they cannot drift apart. */
+    val USER_RESTRICTIONS: List<String> = listOf(
+        UserManager.DISALLOW_FACTORY_RESET,
+        UserManager.DISALLOW_ADD_USER,
+        UserManager.DISALLOW_SYSTEM_ERROR_DIALOGS,
+    )
+
+    /**
+     * Undoes [applyIfDeviceOwner] (except ADB_ENABLED, left on) and gives up device owner, so the phone is an
+     * ordinary one again. Each step is isolated. Returns true when the app is no longer device owner.
+     */
+    fun release(context: Context): Boolean {
+        val dpm = dpm(context) ?: return false
+        val pkg = context.packageName
+        if (!dpm.isDeviceOwnerApp(pkg)) return true
+        val admin = ComponentName(context, ShamashAdminReceiver::class.java)
+        step("keyguard enabled") { dpm.setKeyguardDisabled(admin, false) }
+        step("status bar enabled") { dpm.setStatusBarDisabled(admin, false) }
+        step("lock task packages cleared") { dpm.setLockTaskPackages(admin, emptyArray()) }
+        for (r in USER_RESTRICTIONS) {
+            step("clear restriction $r") { dpm.clearUserRestriction(admin, r) }
+        }
+        step("clear persistent home") { dpm.clearPackagePersistentPreferredActivities(admin, pkg) }
+        step("clear device owner") { dpm.clearDeviceOwnerApp(pkg) }
+        val released = !dpm.isDeviceOwnerApp(pkg)
+        if (released) Log.i(TAG, "kiosk: device owner released") else Log.w(TAG, "kiosk: device owner NOT released")
+        return released
     }
 
     const val SETTINGS_PACKAGE = "com.android.settings"

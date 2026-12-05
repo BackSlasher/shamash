@@ -23,4 +23,10 @@ class StatusReportTest {
         assertEquals("not paired", rows["Paired PC"])
         assertEquals("Home", rows["Wi-Fi"])
     }
+
+    @Test fun showsUpdateState() {
+        val rows = StatusReport.rows(StatusInputs("1.0", null, null, true, false, false, null, 0, update = "downloaded 1.1")).toMap()
+        assertEquals("downloaded 1.1", rows["Update"])
+        assertEquals("idle", StatusReport.rows(StatusInputs("1.0", null, null, true, false, false, null, 0)).toMap()["Update"])
+    }
 }

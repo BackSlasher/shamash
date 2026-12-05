@@ -13,4 +13,7 @@ object DebugHooks {
 
     /** Shows a fixed screen model (state name, transcript, reply) until the next tap; call on the main thread. */
     @Volatile var show: ((String, String, String) -> Unit)? = null
+
+    /** Runs the maintenance menu's "Update now" and logs the result; call on the main thread. */
+    @Volatile var update: (() -> Unit)? = null
 }

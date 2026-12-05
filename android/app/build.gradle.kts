@@ -25,6 +25,10 @@ val pcLinkUrl: String = config("SHAMASH_PC_LINK_URL") ?: config("pcLinkUrl") ?: 
 val pcLinkToken: String = config("SHAMASH_LINK_TOKEN") ?: config("pcLinkToken") ?: ""
 val pcLinkPin: String = config("SHAMASH_LINK_PIN") ?: config("pcLinkPin") ?: ""
 
+// Debug-only override of the self-update feed (the GitHub "latest release" JSON): -PupdateFeedUrl=http://10.0.2.2:18000/latest.json
+// (env SHAMASH_UPDATE_FEED_URL). Empty means GitHub. Release builds blank it and accept only https:// URLs.
+val updateFeedUrl: String = config("SHAMASH_UPDATE_FEED_URL") ?: config("updateFeedUrl") ?: ""
+
 // -Pstandalone=true: an unpaired phone talks to ElevenLabs directly (the old mode). Otherwise it shows
 // "not connected to the PC" until it is paired.
 val standalone: Boolean = config("standalone")?.toBoolean() ?: false
@@ -67,6 +71,7 @@ android {
         buildConfigField("String", "PC_LINK_URL", bcString(pcLinkUrl))
         buildConfigField("String", "PC_LINK_TOKEN", bcString(pcLinkToken))
         buildConfigField("String", "PC_LINK_PIN", bcString(pcLinkPin))
+        buildConfigField("String", "UPDATE_FEED_URL", bcString(updateFeedUrl))
         buildConfigField("String", "HOME_URL_DEFAULT", bcString(homeUrlDefault))
         buildConfigField("boolean", "STANDALONE", standalone.toString())
         buildConfigField("boolean", "FAKE_TRANSCRIBER", fakeTranscriber.toString())
@@ -93,6 +98,7 @@ android {
             buildConfigField("String", "PC_LINK_URL", "\"\"")
             buildConfigField("String", "PC_LINK_TOKEN", "\"\"")
             buildConfigField("String", "PC_LINK_PIN", "\"\"")
+            buildConfigField("String", "UPDATE_FEED_URL", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

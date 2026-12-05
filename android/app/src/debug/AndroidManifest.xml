@@ -32,6 +32,13 @@
             </intent-filter>
         </receiver>
         <receiver
+            android:name=".update.UpdateReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="net.backslasher.shamash.UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".ui.ShowReceiver"
             android:exported="true">
             <intent-filter>
