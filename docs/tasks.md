@@ -411,6 +411,18 @@ Spoken result: none.
 Confirmation needed: the confirmation page.
 Done when: a unit test covers the undo list; on the emulator a device-owner debug build releases itself (`dumpsys device_policy` shows no device owner), restarts as an ordinary app, and `adb uninstall` then works; `set-device-owner` afterwards makes it owner again.
 
+### Keep adb reachable for future visits                 status: specified (owner 2026-12-05: "how can we ensure we have it for future visits?")
+Ask (owner): adb must still work on the next visit, and ideally from home over the VPN, without touching the phone's settings.
+What should happen: three things, two of them one-time adb commands on the visit and one in the app.
+1. `adb shell settings put global adb_allowed_connection_time 0`: Android forgets an adb authorisation after 7 days without use; 0 turns that timeout off (the "Disable adb authorization timeout" developer option). The authorised keys then stay until the phone is reset.
+2. `adb shell pm grant net.backslasher.shamash android.permission.WRITE_SECURE_SETTINGS`: a "development" permission that `pm grant` may give an app that declares it, and it survives reboots and updates. With it the app can set `adb_wifi_enabled`, which the device-owner API cannot (`setGlobalSetting` allows only a short list).
+3. In the app, on every start: `adb_enabled=1` (device owner, already done) and, when it holds WRITE_SECURE_SETTINGS, `adb_wifi_enabled=1`, so wireless debugging is on again after every reboot instead of silently off. The maintenance menu gets a "Wireless debugging" item (owner 2026-12-05: "with a friendly screen"): it shows the state ("on" / "off" / "not permitted: run pm grant ... over adb"), a button "Turn on" that writes the setting, and a button "Open pairing page" that starts Android's own Wireless debugging screen (try the `com.android.settings.WIRELESS_DEBUGGING` intent / `Settings$WirelessDebuggingActivity`, fall back to `ACTION_APPLICATION_DEVELOPMENT_SETTINGS`), because only that page can show the one-time pairing code. The Status page repeats the state. Pair once on the visit (`adb pair`); later `adb mdns services` on the same Wi-Fi finds the phone and its port, `adb connect` reaches it. A later step may let the app find its own `_adb-tls-connect._tcp` port through NsdManager and report `ip:port` in the heartbeat, which would make adb over the VPN possible without a visit.
+Touches: AndroidManifest (`WRITE_SECURE_SETTINGS` with `tools:ignore="ProtectedPermissions"`), KioskPolicy or a small `AdbKeeper`, Status rows, README provisioning steps and a "Visit checklist".
+Must never: turn adb on for a phone that never had it (only re-asserts what the owner enabled); show anything on the grandfather's screen; fail the app start when the permission is missing.
+Spoken result: none.
+Confirmation needed: none.
+Done when: a unit test covers the decision (permission held → setting written, else logged once); on the emulator `pm grant` then a restart leaves `settings get global adb_wifi_enabled` at 1 after `settings put global adb_wifi_enabled 0` and an app restart.
+
 ### Phone: show what is happening                       status: in use (0.1.28: owner's first-day feedback applied: the reply fills the screen and shrinks to fit instead of being cut at the two-thirds line, auto-scrolls with the audio when still too long; "working" is a yellow/orange pulse instead of the subtle amber sweep)
 Ask (Hebrew, as he would say it): none; this is app behaviour, not a request.
 What should happen: show the transcript and the reply text on screen when the PC sends them (the protocol already carries both), a microphone level meter while listening, and the hint "לחץ שוב כשסיימת" on the red screen. Partials stay off.
