@@ -78,6 +78,8 @@ public sealed class TurnResult
     public long? TtsFirstByteMs { get; set; }
     public long? TtsTotalMs { get; set; }
     public long TtsBytes { get; set; }
+    /// <summary>Milliseconds of microphone audio (16-bit mono PCM) received for the turn; tells a double tap (~400) from silence (seconds).</summary>
+    public long AudioMs { get; set; }
     public long TotalMs { get; set; }
     public string? ErrorStage { get; set; }
     public string? ErrorMessage { get; set; }
@@ -93,6 +95,7 @@ public sealed class TurnResult
         reply = Reply,
         timingsMs = new { stt = SttMs, llm = LlmMs, ttsFirstByte = TtsFirstByteMs, ttsTotal = TtsTotalMs, total = TotalMs },
         ttsBytes = TtsBytes,
+        audioMs = AudioMs,
         error = ErrorStage is null ? null : new { stage = ErrorStage, message = ErrorMessage },
         toolCalls = ToolCalls.Select(c => new { name = c.Name, input = c.Input, ms = c.Ms, resultChars = c.ResultChars, resultPrefix = c.ResultPrefix, imageBytes = c.ImageBytes }),
         usage = new { calls = Usage.Calls, input = Usage.Input, cacheWrite = Usage.CacheWrite, cacheRead = Usage.CacheRead, output = Usage.Output, webSearches = Usage.WebSearches },
@@ -188,7 +191,7 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
 
     public async Task<TurnResult> RunAsync(byte[] pcm, int sampleRate, ITurnSender rawSender, CancellationToken ct, string? text = null, bool noTts = false)
     {
-        var result = new TurnResult();
+        var result = new TurnResult { AudioMs = pcm.Length * 1000L / (sampleRate * 2) };
         var usage = UsageScope.Begin();
         var time = clock ?? TimeProvider.System;
         var activity = TurnActivity.Begin(time);

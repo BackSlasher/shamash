@@ -82,6 +82,20 @@ public class ConversationTests
         Assert.Equal(44 + OneSecond.Length, stt.LastWav!.Length);
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(12800, 400)]
+    [InlineData(32000, 1000)]
+    [InlineData(192000, 6000)]
+    public async Task Pipeline_RecordCarriesAudioMs(int bytes, long expectedMs)
+    {
+        var p = Pipeline(Stt("x"), new FakeLlm(), new FakeTts(_ => Chunks(10)));
+        var r = await p.RunAsync(new byte[bytes], 16000, new RecordingSender(), CancellationToken.None);
+        Assert.Equal(expectedMs, r.AudioMs);
+        using var j = System.Text.Json.JsonDocument.Parse(r.ToJson());
+        Assert.Equal(expectedMs, j.RootElement.GetProperty("audioMs").GetInt64());
+    }
+
     [Fact]
     public async Task Pipeline_OddChunksAreCarried()
     {

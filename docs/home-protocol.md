@@ -88,7 +88,8 @@ Request:
 { "turns": [ { "turnId": "pclink-20261127-130730", "time": "2026-11-27T13:07:30Z", "record": { "...": "the per-turn JSON" } } ] }
 ```
 At most 200 per call (the PC sends up to 50). `turnId` is the base name of the file the PC writes under `pclink/`
-and is unique per client; `record` is that file's content as is. Items whose `(client, turnId)` already exist are
+and is unique per client; `record` is that file's content as is (it carries, among others, `audioMs`: milliseconds of microphone
+audio the PC received for the turn, 16 kHz mono 16-bit, so a double tap (~400) reads differently from a silent 6 s turn). Items whose `(client, turnId)` already exist are
 ignored, so retries are safe. Response `200`: `{ "accepted": N, "duplicates": M }`. `400` on a malformed body or more
 than 200 turns. The PC queues turns in memory only (500 at most, oldest dropped): a restart or a long outage loses the
 unsent ones.
