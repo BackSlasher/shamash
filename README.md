@@ -231,6 +231,35 @@ adb connect <ip:port>
 
 The connect port changes on every boot (and when wireless debugging is toggled), so look it up again each visit. The first time on a new Wi-Fi network Android asks on the phone "Allow wireless debugging on this network?" (tick "Always allow"); until someone taps Allow the setting is switched straight back off. The maintenance menu's Wireless debugging page and the Status page show on / off / not permitted.
 
+### Visit checklist: making the release build device owner (2026-12-05)
+
+Prepared for the first visit after install day. Everything here runs from the laptop over adb; the phone needs nothing prepared, and no Google account may be on it. The releases involved: v0.1.32 (self-update, "Release device owner", wireless-debugging screen) and v0.1.33, an identical build that exists only so "Update now" has something to install while the owner watches.
+
+Before leaving the house:
+
+```
+gh release download v0.1.32 -p 'shamash-0.1.32.apk' -D ~/Downloads
+```
+
+At the phone, in this order. Stop at the first step whose output differs from the expected one.
+
+1. **USB adb.** Plug in. `adb devices` must list the phone as `device`. If it says `unauthorized`, accept the dialog on the phone and tick "Always allow from this computer". The Wi-Fi adb from install day does not survive a reboot, so USB first.
+2. **State before.** `adb shell dumpsys package net.backslasher.shamash | grep -E 'versionName|installerPackageName|updateOwner'` (note the version and whether an `updateOwner` line exists); `adb shell dumpsys account | grep -c 'Account {'` must print `0`.
+3. **Install the new release over adb**, not through Obtainium, so no other installer holds update ownership: `adb install -r ~/Downloads/shamash-0.1.32.apk`. Expected `Success`. The app restarts by itself (it is the HOME app); if the screen is not the big button after 10 s, `adb shell am start -n net.backslasher.shamash/.MainActivity`.
+4. **Two one-time settings** (README "Keeping adb for later visits"):
+   ```
+   adb shell settings put global adb_allowed_connection_time 0
+   adb shell pm grant net.backslasher.shamash android.permission.WRITE_SECURE_SETTINGS
+   ```
+5. **Device owner.** `adb shell dpm set-device-owner net.backslasher.shamash/.kiosk.ShamashAdminReceiver`. Expected the two `Success` / `Active admin set` lines. Then `adb reboot`; the app must come up as the only screen. Check: `adb shell dumpsys device_policy | grep -A2 -i 'Device Owner'` names the package; `adb logcat -d -s Shamash | grep -E 'kiosk:|adb:|update:' | tail -20` shows the policy steps, `RECORD_AUDIO grant applied`, and `adb: wireless debugging ...`.
+6. **Wireless debugging.** Three-finger hold → Wireless debugging → "Turn on", then "Open pairing page" (lands on Developer options: scroll to Wireless debugging, tap it). If the phone asks "Allow wireless debugging on this network?", tick "Always allow" and tap Allow, or the setting flips back off. On that page tap "Pair device with pairing code", and on the laptop `adb pair <ip:port shown under the code> <code>`, then `adb connect <ip:port shown at the top of the page>`. `adb devices` now lists the phone twice (USB and Wi-Fi). Unplug USB; `adb shell echo ok` must still work. On later visits: `adb mdns services` finds the phone and its port; `adb connect <ip:port>`.
+7. **Prove the silent update.** Three-finger hold → "Update now" (the label changed from "Check for updates" because the app is owner). Expected notice "Installing 0.1.33 ..." then the app disappears for a few seconds and comes back; Status shows version 0.1.33 and `Update: installed 0.1.33 at ...`. If instead `failed needs user action`, an update owner blocks it: check step 2's `updateOwner` line; the way out is `adb uninstall net.backslasher.shamash` (the pairing is lost), reinstall from step 3, pair the phone again from the PC's "Pair phone..." dialog.
+8. **Obtainium.** Open it from the app drawer is no longer possible (HOME is the app), so: `adb shell am start -n dev.imranr.obtainium/.MainActivity`, Settings → turn off background update checks; or simply `adb uninstall dev.imranr.obtainium`. Either way it must not fight the self-update.
+9. **One real turn** with the button, and look at `adb logcat -d -s Shamash | tail -5` for errors.
+10. **Heartbeat.** On the home server UI the phone's heartbeat version reads 0.1.33 within five minutes.
+
+Way back, any time: three-finger hold → "Release device owner" (confirmation page), then the phone is an ordinary one again and `adb uninstall` works. Factory reset from recovery remains the last resort.
+
 ## Pull recordings
 
 ```
