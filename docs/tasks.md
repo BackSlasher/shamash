@@ -520,6 +520,8 @@ Confirmation needed: none.
 Seed data for the VM: none; test by unplugging the phone.
 Done when: unplugging the phone for N minutes produces the banner and one spoken warning, and the PC log shows "phone not charging, 71%".
 Owner notes (2026-11-28): the Pixel 7 Pro's USB-C port grips weakly and cables slide out; first mitigation is hardware (Qi wireless stand or a cradle that clamps the cable), this task is the software backstop.
+Field event (2026-12-06): the cable came out after the 2026-12-05 visit; the phone ran flat overnight (100 % at 20:00, 1 % at 07:21) and was dead until a human put it back on the charger and booted it (a flat Pixel does not boot by itself when plugged in). Whether the warning fired is unknown; the server keeps no phone heartbeat history, only the latest row.
+Hardware idea (owner 2026-12-06): 3D-print a "throne", a cradle that holds the phone and the charger together so the plug cannot work loose. Needs physical testing with the real phone and charger; not a software task.
 
 ### Pair the phone with the PC, find it through the home server   status: tested-emulator (QR from the real PC dialog scanned through the emulator camera, paired on Athena, turn over wss)
 Ask (Hebrew, as he would say it): none; the owner does this once at setup.
