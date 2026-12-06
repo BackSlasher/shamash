@@ -98,6 +98,8 @@ public class HomeLinkTests : IDisposable
         Assert.True(pub.VerifyData(HomeKey.Message(ts, body), sig, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
         var json = JsonDocument.Parse(body).RootElement;
         Assert.True(json.TryGetProperty("uptimeSeconds", out _));
+        Assert.Equal(JsonValueKind.String, json.GetProperty("update").ValueKind);
+        Assert.True(json.TryGetProperty("pendingUpdate", out _));
         // null until a phone hello reports a battery; the process-wide status may already hold one from another test
         Assert.True(json.GetProperty("phone").ValueKind is JsonValueKind.Null or JsonValueKind.Object);
     }

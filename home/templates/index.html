@@ -33,6 +33,7 @@ button{padding:.4rem .8rem}
 <dt>Version</dt><dd>{{ r['last_version'] or '-' }}</dd>
 <dt>Health</dt><dd>{{ l.get('health', '-') }}</dd>
 <dt>Uptime</dt><dd>{{ c.uptime }}</dd>
+<dt>Update</dt><dd>{{ l.get('update', '-') }}</dd>
 <dt>Last turn</dt><dd>{{ c.last_turn }}</dd>
 <dt>Turns today</dt><dd>{{ l.get('turnsToday', '-') }}</dd>
 <dt>Tokens today</dt><dd>{% if c.usage %}{{ c.usage.get('calls', 0) }} calls; in {{ c.usage.get('input', 0) }}, cache read {{ c.usage.get('cacheRead', 0) }}, cache write {{ c.usage.get('cacheWrite', 0) }}, out {{ c.usage.get('output', 0) }}; est. ${{ '%.2f' % c.cost }}{% else %}-{% endif %}</dd>

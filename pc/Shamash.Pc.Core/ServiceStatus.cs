@@ -37,6 +37,18 @@ public sealed class ServiceStatus
     public string? PendingUpdateVersion { get; private set; }
     public bool ApplyNowRequested { get; private set; }
 
+    /// <summary>Local start instant of the update-window occurrence during which the service last saw itself awake.</summary>
+    public DateTime? LastAwakeWindowStart { get; private set; }
+
+    /// <summary>Called on a timer: when <paramref name="now"/> is inside the window, records that occurrence's start.</summary>
+    public void NoteAwake(UpdateWindow window, DateTime now)
+    {
+        if (!window.Contains(TimeOnly.FromDateTime(now))) return;
+        var start = now.Date + window.Start.ToTimeSpan();
+        if (start > now) start = start.AddDays(-1); // window crossed midnight and now is after 00:00
+        lock (_lock) LastAwakeWindowStart = start;
+    }
+
     // Per-day counters (local midnight reset) for the home heartbeat.
     public int TurnsToday { get { lock (_lock) { RollDay(); return _turnsToday; } } }
     public LlmUsage UsageToday { get { lock (_lock) { RollDay(); return _usageToday; } } }

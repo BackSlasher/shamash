@@ -10,6 +10,9 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
 {
     private static readonly TimeSpan WindowPoll = TimeSpan.FromMinutes(5);
 
+    /// <summary>How often the service notes that it is awake (a sleeping PC stops the ticks).</summary>
+    internal static readonly TimeSpan AwakeTick = TimeSpan.FromSeconds(60);
+
     /// <summary>Minutes between update checks: SHAMASH_UPDATE_CHECK_MINUTES, default 360 (6 h), minimum 1.</summary>
     internal static TimeSpan CheckInterval =>
         TimeSpan.FromMinutes(Math.Max(1, int.TryParse(Environment.GetEnvironmentVariable("SHAMASH_UPDATE_CHECK_MINUTES"), out var m) ? m : 360));
@@ -44,6 +47,16 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
             window.Start, window.End, now, CheckInterval);
 
         var status = ServiceStatus.Instance;
+        status.NoteAwake(window, DateTime.Now);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(AwakeTick);
+                while (await timer.WaitForNextTickAsync(stoppingToken)) status.NoteAwake(window, DateTime.Now);
+            }
+            catch (OperationCanceledException) { }
+        }, stoppingToken);
         var seen = new UpdateSeenStore(new FileSeenBacking(Path.Combine(HomeKey.DefaultDir(), "update-seen.json"), log));
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -56,10 +69,10 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                 {
                     var reason = "";
                     var v = update.TargetFullRelease.Version.ToString();
-                    log.LogInformation("Update available: {Version}", v);
+                    log.LogInformation("update: available {Version}", v);
                     status.UpdateChecked($"downloading {v}", v);
                     await mgr.DownloadUpdatesAsync(update, cancelToken: stoppingToken);
-                    log.LogInformation("Update {Version} downloaded", v);
+                    log.LogInformation("update: {Version} downloaded", v);
                     var firstSeen = seen.FirstSeen(v, DateTime.UtcNow, mgr.CurrentVersion?.ToString());
                     var hardLogged = false;
 
@@ -69,17 +82,17 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                     while (!now && !stoppingToken.IsCancellationRequested)
                     {
                         var d = UpdateRule.Decide(window, DateTime.Now, status.StartedAt, status.LastTurnAt,
-                            status.ActiveTurns, IdleThreshold, WarmupThreshold, firstSeen.ToLocalTime(), HardThreshold);
+                            status.ActiveTurns, IdleThreshold, WarmupThreshold, firstSeen.ToLocalTime(), HardThreshold, status.LastAwakeWindowStart);
                         if (d.Text.StartsWith("pending ") && !hardLogged)
                         {
                             hardLogged = true;
-                            log.LogInformation("Hard rule: update {Version} pending {Hours} h, applying at the next quiet moment", v, (int)Math.Round((DateTime.UtcNow - firstSeen).TotalHours));
+                            log.LogInformation("update: hard rule, {Version} pending {Hours} h, applying at the next quiet moment", v, (int)Math.Round((DateTime.UtcNow - firstSeen).TotalHours));
                         }
                         if (status.ApplyNowRequested) { reason = "install requested from the tray menu"; break; }
                         if (d.Apply) { reason = d.Text; break; }
                         if (d.Text != lastText)
                         {
-                            log.LogInformation("Holding update {Version}: {Reason}", v, d.Text);
+                            log.LogInformation("update: holding {Version}: {Reason}", v, d.Text);
                             lastText = d.Text;
                         }
                         status.UpdateChecked($"{v} downloaded, {d.Text}", v);
@@ -95,10 +108,10 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                             var nv = newer.TargetFullRelease.Version.ToString();
                             if (nv != v)
                             {
-                                log.LogInformation("Newer update {New} found while holding {Old}", nv, v);
+                                log.LogInformation("update: newer {New} found while holding {Old}", nv, v);
                                 status.UpdateChecked($"downloading {nv}", nv);
                                 await mgr.DownloadUpdatesAsync(newer, cancelToken: stoppingToken);
-                                log.LogInformation("Update {Version} downloaded", nv);
+                                log.LogInformation("update: {Version} downloaded", nv);
                                 update = newer; v = nv; lastText = null;
                                 firstSeen = seen.FirstSeen(v, DateTime.UtcNow, mgr.CurrentVersion?.ToString());
                                 hardLogged = false;
@@ -108,17 +121,17 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
                     if (stoppingToken.IsCancellationRequested) return;
                     if (superseded)
                     {
-                        log.LogInformation("Update {Version} is no longer newer, back to normal checks", v);
+                        log.LogInformation("update: {Version} is no longer newer, back to normal checks", v);
                         status.UpdateChecked("up to date");
                         goto next;
                     }
 
-                    log.LogInformation("Applying update {Version}: {Reason}", v, now ? "SHAMASH_UPDATE_NOW=1" : reason);
+                    log.LogInformation("update: applying {Version}: {Reason}", v, now ? "SHAMASH_UPDATE_NOW=1" : reason);
                     status.UpdateChecked($"applying {v}", v);
                     mgr.ApplyUpdatesAndRestart(update);
                     return;
                 }
-                log.LogInformation("No update available");
+                log.LogInformation("update: no update available");
                 status.UpdateChecked("up to date");
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -127,7 +140,7 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
             }
             catch (Exception ex)
             {
-                log.LogWarning(ex, "Update check failed; will retry");
+                log.LogWarning(ex, "update: check failed; will retry");
                 status.UpdateChecked("check failed: " + ex.Message);
             }
 

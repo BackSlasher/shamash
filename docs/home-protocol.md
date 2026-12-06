@@ -63,7 +63,9 @@ Request:
   "usageToday": { "calls": 21, "input": 9000, "cacheWrite": 0, "cacheRead": 120000, "output": 2100 } | null,
   "lastError": { "at": "...", "stage": "llm", "message": "..." } | null,
   "phone": { "lastSeenAt": "...", "batteryLevel": 71, "charging": true } | null,
-  "machine": { "name": "...", "os": "Windows 11 ...", "officeInstalled": true, "indexOk": true } | null
+  "machine": { "name": "...", "os": "Windows 11 ...", "officeInstalled": true, "indexOk": true } | null,
+  "update": "0.1.36 downloaded, waiting for the 03:00-05:00 window",
+  "pendingUpdate": "0.1.36" | null
 }
 ```
 Response `200`:
@@ -74,6 +76,8 @@ Response `200`:
 Steering, set per client in the UI (the front page's global desired version and hold apply too; `hold` is true if
 either is set):
 
+- `update` (PC heartbeat): the PC's update state text, as in its status window. `pendingUpdate`: the version downloaded
+  and waiting to be applied, or null.
 - `hold`: the PC skips its periodic update checks while it is true.
 - `desiredVersion`: recorded by the PC and shown in the status window. Pinning is not implemented: Velopack still
   updates to the latest GitHub release.

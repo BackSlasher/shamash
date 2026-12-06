@@ -78,7 +78,7 @@ public static class HomeLogUpload
 {
     public const int MaxLines = 500;
 
-    private static readonly string[] InformationPrefixes = ["turn:", "tool:", "llm usage:", "missing feature:"];
+    private static readonly string[] InformationPrefixes = ["turn:", "tool:", "llm usage:", "missing feature:", "update:"];
 
     /// <summary>Warning and above, plus the Information lines that tell what a turn did.</summary>
     public static bool Wants(string level, string message) => level switch

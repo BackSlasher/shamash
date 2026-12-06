@@ -117,6 +117,7 @@ public sealed record HeartbeatPhone(DateTime LastSeenAt, int BatteryLevel, bool 
 public sealed record HeartbeatBody(
     string Version, long UptimeSeconds, string Health, DateTime? LastTurnAt, int TurnsToday,
     HeartbeatUsage? UsageToday, HeartbeatError? LastError, object? Phone, HeartbeatMachine? Machine,
+    string Update, string? PendingUpdate,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HeartbeatLink? Link = null);
 
 /// <summary>The heartbeat's <c>link</c> object (docs/home-protocol.md): where the phone can reach this PC's link server.</summary>
@@ -518,6 +519,7 @@ public sealed class HomeLinkService : BackgroundService
             st.LastError is { } e ? new HeartbeatError(e.At.ToUniversalTime(), e.Stage, e.Message) : null,
             st.PhoneBattery is { } pb ? new HeartbeatPhone(pb.SeenAt.ToUniversalTime(), pb.Level, pb.Charging) : null,
             new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), null),
+            st.UpdateState, st.PendingUpdateVersion,
             st.CurrentLink());
     }
 
