@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy the PC service to the test VM after a snapshot restore:
 #   tools/winvm/deploy.sh <Setup.exe> [--expect-version <v>]
-# Steps: wait for ssh; write config.json from .env (tools/pc-config.py, llm=claude, allowTextTurns on) and copy it
+# Steps: wait for ssh; write config.json from .env (tools/pc-config.py --test, llm=claude, allowTextTurns on, homeTest on) and copy it
 # to %LocalAppData%\Shamash; install Setup.exe silently; remove the config from the shared folder; apply the
 # Outlook object-model-guard policy for this VM user (see README "Outlook object-model guard on the VM");
 # wait for the indexer and the service; print the version the service logs. Secrets are never printed.
@@ -28,7 +28,7 @@ done
 "$ssh" "Set-Date ([DateTimeOffset]::Parse('$(date -u +%Y-%m-%dT%H:%M:%SZ)').LocalDateTime) | Out-Null; 'vm clock set'" | tail -1
 
 echo "config"
-python3 tools/pc-config.py "$vm_dir/shared/config.json" --llm claude >/dev/null
+python3 tools/pc-config.py "$vm_dir/shared/config.json" --llm claude --test >/dev/null
 HOME_URL="$home_url" HOME_TOKEN="$home_token" python3 - "$vm_dir/shared/config.json" <<'EOF'
 import json, os, sys
 p = sys.argv[1]; c = json.load(open(p, encoding="utf-8")); c["allowTextTurns"] = True

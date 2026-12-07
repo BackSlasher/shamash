@@ -222,6 +222,35 @@ public class HomeLinkTests : IDisposable
     }
 
     [Fact]
+    public async Task HomeTest_IsSentInRegisterAndEveryHeartbeat_AndOmittedOtherwise()
+    {
+        var h = new FakeHandler((r, b) => r.RequestUri!.AbsolutePath == "/api/register" ? Ok("""{"clientId":"c_t"}""") : Ok(Reply));
+        var svc = new HomeLinkService(NullLogger<HomeLinkService>.Instance, Settings(), h, _dir);
+        var on = new ShamashSettings(null, null, "echo", "v", "m") { HomeUrl = "https://home.example", HomeEnrolToken = "secret-token", HomeTest = true };
+        Assert.True(await svc.TickAsync(on, default));
+        Assert.True(await svc.TickAsync(on, default));
+        Assert.Equal(3, h.Calls.Count);  // register + 2 heartbeats
+        Assert.All(h.Calls, c => Assert.True(JsonDocument.Parse(c.Body).RootElement.GetProperty("test").GetBoolean()));
+
+        Directory.Delete(_dir, true); Directory.CreateDirectory(_dir);
+        var h2 = new FakeHandler((r, b) => r.RequestUri!.AbsolutePath == "/api/register" ? Ok("""{"clientId":"c_r"}""") : Ok(Reply));
+        var svc2 = new HomeLinkService(NullLogger<HomeLinkService>.Instance, Settings(), h2, _dir);
+        Assert.True(await svc2.TickAsync(Settings(), default));
+        Assert.Equal(2, h2.Calls.Count);
+        Assert.All(h2.Calls, c => Assert.False(JsonDocument.Parse(c.Body).RootElement.TryGetProperty("test", out _)));
+    }
+
+    [Fact]
+    public void Settings_HomeTest_FromEnvAndConfig_DefaultsFalse()
+    {
+        Assert.False(ShamashSettings.Load(_ => null, []).HomeTest);
+        Assert.True(ShamashSettings.Load(k => k == "SHAMASH_HOME_TEST" ? "1" : null, []).HomeTest);
+        var cfg = Path.Combine(_dir, "c.json");
+        File.WriteAllText(cfg, """{"homeTest": true}""");
+        Assert.True(ShamashSettings.Load(_ => null, [cfg]).HomeTest);
+    }
+
+    [Fact]
     public async Task NetworkFailure_DoesNotThrow()
     {
         var h = new FakeHandler((r, b) => throw new HttpRequestException("no route"));

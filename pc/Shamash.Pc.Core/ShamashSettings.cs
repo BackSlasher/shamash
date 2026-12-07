@@ -49,6 +49,9 @@ public sealed record ShamashSettings(
     public int JobPromoteSeconds { get; init; } = JobManager.DefaultPromoteSeconds;
 
     /// <summary>Test aid: allow a conversation hello to carry "text" instead of audio. Default false.</summary>
+    /// <summary>Marks this PC as a test machine on the home server (register body and every heartbeat carry <c>test: true</c>); the server hides test machines from its UI. Default false. Env SHAMASH_HOME_TEST=1, config key homeTest.</summary>
+    public bool HomeTest { get; init; }
+
     public bool AllowTextTurns { get; init; }
 
     public bool UseEchoLlm => string.Equals(Llm, "echo", StringComparison.OrdinalIgnoreCase);
@@ -113,6 +116,7 @@ public sealed record ShamashSettings(
             LinkToken = Pick("SHAMASH_LINK_TOKEN", "linkToken"),
             WebSearch = PickBool(getEnv("SHAMASH_WEB_SEARCH"), file, "webSearch", true),
             JobPromoteSeconds = int.TryParse(Pick("SHAMASH_JOB_PROMOTE_SECONDS", "jobPromoteSeconds"), out var jp) && jp > 0 ? jp : JobManager.DefaultPromoteSeconds,
+            HomeTest = PickBool(getEnv("SHAMASH_HOME_TEST"), file, "homeTest"),
             AllowTextTurns = PickBool(getEnv("SHAMASH_ALLOW_TEXT_TURNS"), file, "allowTextTurns"),
         };
         doc?.Dispose();

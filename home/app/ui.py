@@ -102,8 +102,9 @@ def create_ui_app(db) -> FastAPI:
 
     @app.get("/")
     def index(request: Request):
+        show_test = request.query_params.get("test") == "1"
         clients = []
-        for c in db.list_clients():
+        for c in db.list_clients(show_test):
             hbs = db.recent_heartbeats(c["id"], 20)
             last = hbs[0]["data"] if hbs else {}
             usage = last.get("usageToday")
@@ -117,6 +118,7 @@ def create_ui_app(db) -> FastAPI:
         return TEMPLATES.TemplateResponse(request, "index.html", {
             "clients": clients, "desired": desired or "", "hold": hold, "relative": relative,
             "duration": duration, "cost": cost, "rates": RATES,
+            "show_test": show_test, "hidden_test": 0 if show_test else len(db.test_client_ids()),
         })
 
     def client_or_404(cid: str):
@@ -151,15 +153,20 @@ def create_ui_app(db) -> FastAPI:
 
     @app.get("/missing-features")
     def missing_features(request: Request):
+        show_test = request.query_params.get("test") == "1"
         names = {c["id"]: c["name"] for c in db.list_clients()}
+        hidden = set() if show_test else db.test_client_ids()
         rows = []
         for t in db.turns_mentioning("report_missing_feature"):
+            if t["clientId"] in hidden:
+                continue
             for call in t["record"].get("toolCalls") or []:
                 if isinstance(call, dict) and call.get("name") == "report_missing_feature":
                     rows.append({"client": names.get(t["clientId"], t["clientId"]), "clientId": t["clientId"],
                                  "turnId": t["turnId"], "time": t["time"], "request": missing_feature_request(call),
                                  "transcript": t["record"].get("transcript")})
-        return TEMPLATES.TemplateResponse(request, "missing.html", {"rows": rows})
+        return TEMPLATES.TemplateResponse(request, "missing.html", {
+            "rows": rows, "show_test": show_test, "hidden_test": len(hidden)})
 
     @app.post("/clients/{cid}/control")
     def control(cid: str, desiredVersion: str = Form(""), hold: str = Form("")):
@@ -174,6 +181,12 @@ def create_ui_app(db) -> FastAPI:
             db.queue_command(cid, command)
         except ValueError:
             raise HTTPException(400, "unknown command")
+        return RedirectResponse(f"/clients/{cid}", status_code=303)
+
+    @app.post("/clients/{cid}/test")
+    def mark_test(cid: str, test: str = Form("")):
+        client_or_404(cid)
+        db.set_test(cid, test == "1")
         return RedirectResponse(f"/clients/{cid}", status_code=303)
 
     @app.post("/clients/{cid}/revoke")

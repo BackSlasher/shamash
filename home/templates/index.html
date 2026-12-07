@@ -14,7 +14,8 @@ td,th{padding:.15rem .5rem;text-align:left;white-space:nowrap}
 button{padding:.4rem .8rem}
 </style></head><body>
 <h1>Shamash home</h1>
-<p><a href="/missing-features">Missing features</a></p>
+<p><a href="/missing-features{{ '?test=1' if show_test }}">Missing features</a></p>
+<p><small>{% if show_test %}Showing test machines. <a href="/">Hide test machines</a>{% else %}{{ hidden_test }} test machine{{ '' if hidden_test == 1 else 's' }} hidden. <a href="/?test=1">Show test machines</a>{% endif %}</small></p>
 <section>
 <h2>Update steering</h2>
 <form method="post" action="/settings">
@@ -26,7 +27,7 @@ button{padding:.4rem .8rem}
 {% for c in clients %}
 {% set r = c.row %}{% set l = c.last %}
 <section class="{{ 'revoked' if r['revoked'] }}">
-<h2><a href="/clients/{{ r['id'] }}">{{ r['name'] }}</a>{% if r['revoked'] %} (revoked){% endif %}</h2>
+<h2><a href="/clients/{{ r['id'] }}">{{ r['name'] }}</a>{% if r['revoked'] %} (revoked){% endif %}{% if r['is_test'] %} <small>(test machine)</small>{% endif %}</h2>
 <dl>
 <dt>Id</dt><dd>{{ r['id'] }}</dd>
 <dt>Last seen</dt><dd>{{ c.seen }}</dd>

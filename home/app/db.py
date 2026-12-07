@@ -77,6 +77,10 @@ MIGRATIONS = [
     """,
 ]
 
+# Added after the list above was in use; applied by migrate() guarded by PRAGMA table_info so a DB that already has
+# the column (hand-edited, or restored from a newer copy) still upgrades.
+COLUMN_ADDITIONS = [("clients", "is_test", "INTEGER NOT NULL DEFAULT 0")]
+
 COMMANDS = ("check_update", "restart")
 PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIRING_MINUTES = 10
@@ -99,17 +103,22 @@ class Database:
             for i, sql in enumerate(MIGRATIONS[current:], start=current + 1):
                 self.conn.executescript(sql)
                 self.conn.execute(f"PRAGMA user_version = {i}")
+            for table, column, decl in COLUMN_ADDITIONS:
+                if column not in {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     # clients
-    def register(self, name: str, pem: str, version: str | None) -> str:
+    def register(self, name: str, pem: str, version: str | None, test: bool = False) -> str:
         with self.lock, self.conn:
             row = self.conn.execute("SELECT id FROM clients WHERE public_key_pem=?", (pem,)).fetchone()
             if row:
+                if test:  # a flag is only ever set here, never cleared
+                    self.conn.execute("UPDATE clients SET is_test=1 WHERE id=?", (row["id"],))
                 return row["id"]
             cid = "c_" + secrets.token_hex(8)
             self.conn.execute(
-                "INSERT INTO clients (id, name, public_key_pem, created_at, last_version) VALUES (?,?,?,?,?)",
-                (cid, name, pem, now_iso(), version),
+                "INSERT INTO clients (id, name, public_key_pem, created_at, last_version, is_test) VALUES (?,?,?,?,?,?)",
+                (cid, name, pem, now_iso(), version, int(test)),
             )
             return cid
 
@@ -117,9 +126,19 @@ class Database:
         with self.lock:
             return self.conn.execute("SELECT * FROM clients WHERE id=?", (cid,)).fetchone()
 
-    def list_clients(self):
+    def list_clients(self, include_test: bool = True):
+        where = "" if include_test else "WHERE is_test=0 "
         with self.lock:
-            return self.conn.execute("SELECT * FROM clients ORDER BY revoked, name, created_at").fetchall()
+            return self.conn.execute(
+                f"SELECT * FROM clients {where}ORDER BY revoked, name, created_at").fetchall()
+
+    def test_client_ids(self) -> set[str]:
+        with self.lock:
+            return {r[0] for r in self.conn.execute("SELECT id FROM clients WHERE is_test=1")}
+
+    def set_test(self, cid: str, test: bool) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("UPDATE clients SET is_test=? WHERE id=?", (int(test), cid))
 
     def revoke(self, cid: str) -> None:
         with self.lock, self.conn:
@@ -133,6 +152,8 @@ class Database:
                               (cid, at, json.dumps(payload)))
             self.conn.execute("UPDATE clients SET last_seen_at=?, last_version=COALESCE(?, last_version) WHERE id=?",
                               (at, payload.get("version"), cid))
+            if payload.get("test") is True:
+                self.conn.execute("UPDATE clients SET is_test=1 WHERE id=?", (cid,))
             link = payload.get("link")
             if link is not None:
                 self.conn.execute("UPDATE clients SET link_json=? WHERE id=?", (json.dumps(link), cid))

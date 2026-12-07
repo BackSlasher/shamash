@@ -45,7 +45,10 @@ without re-registering. Clients may also take the offset from `serverTime` in an
 ### `POST /api/register`
 
 Request: `{ "enrolToken": "...", "publicKeyPem": "-----BEGIN PUBLIC KEY-----…", "name": "<machine name>",
-"version": "<service version>" }`
+"version": "<service version>", "test": true }`
+`test` is optional (boolean, default false; any other type is `400`): `true` marks the client as a test machine, which the
+UI hides by default together with its phones, turns and logs. Registering again with the same key and `test: true` also
+sets the flag; the flag is never cleared through the API (only the UI button does).
 Response `200`: `{ "clientId": "..." }`. `403` on a wrong token. Registering again with the same public key returns
 the same `clientId` (idempotent); a new key under an existing name creates a new client (the old one stays until
 revoked in the UI).
@@ -65,9 +68,13 @@ Request:
   "phone": { "lastSeenAt": "...", "batteryLevel": 71, "charging": true } | null,
   "machine": { "name": "...", "os": "Windows 11 ...", "officeInstalled": true, "indexOk": true } | null,
   "update": "0.1.36 downloaded, waiting for the 03:00-05:00 window",
-  "pendingUpdate": "0.1.36" | null
+  "pendingUpdate": "0.1.36" | null,
+  "test": true
 }
 ```
+`test` is optional (boolean, any other type is `400`) and sent only by test machines (`homeTest`): `true` sets the
+client's test flag on the server, absent or `false` changes nothing, so a flag can only be removed in the UI. Phones have
+no flag of their own: a phone counts as a test phone while its PC is a test client.
 Response `200`:
 ```json
 { "serverTime": "2026-11-27T13:08:00Z", "desiredVersion": "0.1.21" | null, "hold": false,
@@ -188,4 +195,5 @@ if any. The front page shows each phone's battery and charging state next to its
 - Heartbeat every `homeHeartbeatMinutes` (default 5) and right after startup; registration happens lazily when
   `homeUrl` and `homeEnrolToken` are set and no `home-client.json` exists. Failures are logged once per state change and
   retried with backoff (max 30 min). Settings: `homeUrl`, `homeEnrolToken`, `homeHeartbeatMinutes` (config.json or
-  `SHAMASH_HOME_URL`, `SHAMASH_HOME_ENROL_TOKEN`, `SHAMASH_HOME_HEARTBEAT_MINUTES`).
+  `SHAMASH_HOME_URL`, `SHAMASH_HOME_ENROL_TOKEN`, `SHAMASH_HOME_HEARTBEAT_MINUTES`). `homeTest` / `SHAMASH_HOME_TEST=1`
+adds `"test": true` to the register body and every heartbeat (omitted when off).

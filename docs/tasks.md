@@ -504,6 +504,7 @@ Confirmation needed: none.
 Seed data for the VM: none; the VM registers as its own client.
 Done when: the client page on the home server shows the VM's heartbeats, a turn with its tool calls, log lines, and a `report_missing_feature` request; a hold set in the UI stops the VM's update checks.
 Owner decisions (2026-11-28): no Home Assistant monitoring, small web UI, transcript upload is fine, retention one year, registration by uploading the PC's own public key instead of mTLS.
+Note (2026-12-07): test machines. The Athena UI listed ~9 test registrations (Windows VM, dev runs) next to the one real PC, and their turns and `report_missing_feature` requests polluted the index, client pages and /missing-features. Clients now carry `is_test` (server column, set by `test: true` in `/api/register` or any heartbeat, never cleared by the API; the UI button "Mark as test machine" / "Unmark" is the only way back). The UI hides test machines, their phones, turns and requests unless `?test=1`; a test machine's own page stays reachable by URL with a "test machine" badge. The PC sets it with `homeTest` / `SHAMASH_HOME_TEST=1`; `tools/pc-config.py --test` (used by `tools/winvm/deploy.sh`) makes the VM one. Existing registrations were marked by hand in the live DB.
 
 ### Escape hatches: missing feature, look at the screen, generic windows   status: tested-vm
 Ask (Hebrew, as he would say it): "תדפיס לי את המכתב" (no print tool yet); "נפתח לי פה משהו על המסך ואני לא יודע מה זה"; "תסגור את זה".

@@ -368,3 +368,81 @@ def test_migration_idempotent(tmp_path):
     Database(p)
     db = Database(p)
     assert db.conn.execute("SELECT count(*) FROM phones").fetchone()[0] == 0
+
+
+# ---- test machines ----
+
+def register_test(api, name, test=True):
+    k, pem = new_key()
+    body = {"enrolToken": TOKEN, "publicKeyPem": pem, "name": name, "version": "1"}
+    if test is not None:
+        body["test"] = test
+    return k, api.post("/api/register", json=body).json()["clientId"]
+
+
+def test_register_test_hidden_from_index_and_missing(env):
+    db, api, ui = env
+    k, cid = register_test(api, "vm-pc")
+    rk, rid = register_test(api, "saba-pc", test=None)
+    assert db.get_client(cid)["is_test"] == 1 and db.get_client(rid)["is_test"] == 0
+    mf = [{"name": "report_missing_feature", "input": '{"request": "only-from-vm"}', "resultPrefix": "noted"}]
+    post(api, cid, k, "/api/turns", {"turns": [turn("t1", tools=mf)]})
+    index = ui.get("/").text
+    assert "vm-pc" not in index and "saba-pc" in index and "1 test machine hidden" in index
+    assert "only-from-vm" not in ui.get("/missing-features").text
+    assert "/?test=1" in index
+    shown = ui.get("/?test=1").text
+    assert "vm-pc" in shown and "saba-pc" in shown and "Showing test machines" in shown
+    assert "only-from-vm" in ui.get("/missing-features?test=1").text
+    page = ui.get(f"/clients/{cid}")  # reachable by URL, with the badge and the unmark button
+    assert page.status_code == 200 and "test machine</span>" in page.text and "Unmark test machine" in page.text
+    assert "Mark as test machine" in ui.get(f"/clients/{rid}").text
+    assert ui.get(f"/clients/{cid}/turns/t1").status_code == 200
+    assert api.post("/api/register", json={"enrolToken": TOKEN, "publicKeyPem": new_key()[1], "test": "yes"}).status_code == 400
+
+
+def test_heartbeat_test_flips_but_never_clears(env):
+    db, api, ui = env
+    k, cid = register_test(api, "late-vm", test=None)
+    assert "late-vm" in ui.get("/").text
+    assert post(api, cid, k, "/api/heartbeat", {"version": "1", "test": "yes"}).status_code == 400
+    assert post(api, cid, k, "/api/heartbeat", {"version": "1", "test": True}).status_code == 200
+    assert db.get_client(cid)["is_test"] == 1 and "late-vm" not in ui.get("/").text
+    post(api, cid, k, "/api/heartbeat", {"version": "1", "test": False})
+    post(api, cid, k, "/api/heartbeat", {"version": "1"})
+    assert db.get_client(cid)["is_test"] == 1
+
+
+def test_ui_mark_and_unmark_test(env):
+    db, api, ui = env
+    k, cid = register_test(api, "pc-x", test=None)
+    r = ui.post(f"/clients/{cid}/test", data={"test": "1"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/clients/{cid}"
+    assert db.get_client(cid)["is_test"] == 1 and "pc-x" not in ui.get("/").text
+    ui.post(f"/clients/{cid}/test", data={"test": "0"})
+    assert db.get_client(cid)["is_test"] == 0 and "pc-x" in ui.get("/").text
+    assert ui.post("/clients/c_nope/test", data={"test": "1"}).status_code == 404
+
+
+def test_phone_follows_its_test_pc(env):
+    db, api, ui = env
+    k, cid = register_test(api, "vm-pc")
+    pk, _, _, r = pair(api, k, cid, name="VM phone")
+    assert r.status_code == 200
+    assert "VM phone" not in ui.get("/").text and "VM phone" in ui.get("/?test=1").text
+    ui.post(f"/clients/{cid}/test", data={"test": "0"})
+    assert "VM phone" in ui.get("/").text
+
+
+def test_existing_db_gains_is_test_column(tmp_path):
+    p = str(tmp_path / "old.db")
+    c = sqlite3.connect(p)
+    from app.db import MIGRATIONS
+    for sql in MIGRATIONS:
+        c.executescript(sql)
+    c.execute("PRAGMA user_version = %d" % len(MIGRATIONS))
+    c.execute("INSERT INTO clients (id, name, public_key_pem, created_at) VALUES ('c_old','old','pem','2026-01-01T00:00:00Z')")
+    c.commit(); c.close()
+    db = Database(p)
+    assert db.get_client("c_old")["is_test"] == 0
+    Database(p)  # second start is a no-op

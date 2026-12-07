@@ -12,12 +12,13 @@ table{border-collapse:collapse;width:100%;font-size:.85rem;display:block;overflo
 td,th{padding:.15rem .5rem;text-align:left;white-space:nowrap}
 .err{color:#c00}
 button{padding:.4rem .8rem}
+.badge{font-size:.9rem;font-weight:normal;border:1px solid #8885;border-radius:6px;padding:.1rem .5rem;background:#8882}
 .turn{border-top:1px solid #8885;padding:.5rem 0}
 .tools{color:#888;font-size:.85rem;margin:.2rem 0}
 pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;border-radius:6px}
 </style></head><body>
 <p><a href="/">&larr; Clients</a> | <a href="/clients/{{ c['id'] }}/logs">Logs</a> | <a href="/missing-features">Missing features</a></p>
-<h1>{{ c['name'] }}{% if c['revoked'] %} (revoked){% endif %}</h1>
+<h1>{{ c['name'] }}{% if c['revoked'] %} (revoked){% endif %}{% if c['is_test'] %} <span class="badge">test machine</span>{% endif %}</h1>
 <section>
 <h2>Steering</h2>
 <form method="post" action="/clients/{{ c['id'] }}/control">
@@ -31,6 +32,10 @@ pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;bo
 {% endfor %}
 </p>
 {% if control.commands %}<p>Waiting for the next heartbeat: {% for k in control.commands %}{{ k.type }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+<form method="post" action="/clients/{{ c['id'] }}/test">
+{% if c['is_test'] %}<input type="hidden" name="test" value="0"><button type="submit">Unmark test machine</button>
+{% else %}<input type="hidden" name="test" value="1"><button type="submit">Mark as test machine</button>{% endif %}
+</form>
 <p><small>Per-client settings add to the global ones on the front page (hold applies if either is set).</small></p>
 </section>
 <section>

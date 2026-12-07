@@ -16,8 +16,9 @@ button{padding:.4rem .8rem}
 .tools{color:#888;font-size:.85rem;margin:.2rem 0}
 pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;border-radius:6px}
 </style></head><body>
-<p><a href="/">&larr; Clients</a></p>
+<p><a href="/{{ '?test=1' if show_test }}">&larr; Clients</a></p>
 <h1>Missing features</h1>
+<p><small>{% if show_test %}Including test machines. <a href="/missing-features">Hide test machines</a>{% else %}{{ hidden_test }} test machine{{ '' if hidden_test == 1 else 's' }} hidden. <a href="/missing-features?test=1">Show test machines</a>{% endif %}</small></p>
 <p>Requests the assistant reported with <code>report_missing_feature</code>, newest first.</p>
 {% for r in rows %}
 <div class="turn">

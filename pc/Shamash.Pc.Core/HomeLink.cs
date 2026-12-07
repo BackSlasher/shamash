@@ -118,7 +118,8 @@ public sealed record HeartbeatBody(
     string Version, long UptimeSeconds, string Health, DateTime? LastTurnAt, int TurnsToday,
     HeartbeatUsage? UsageToday, HeartbeatError? LastError, object? Phone, HeartbeatMachine? Machine,
     string Update, string? PendingUpdate,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HeartbeatLink? Link = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HeartbeatLink? Link = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Test = null);
 
 /// <summary>The heartbeat's <c>link</c> object (docs/home-protocol.md): where the phone can reach this PC's link server.</summary>
 public sealed record HeartbeatLink(IReadOnlyList<string> Addresses, int Port, string CertSha256, string Token);
@@ -181,9 +182,11 @@ public sealed class HomeClient
     }
 
     /// <summary>Registers with the enrolment token and stores home-client.json. Throws on 403 and other failures.</summary>
-    public async Task RegisterAsync(string enrolToken, string name, string version, CancellationToken ct)
+    public async Task RegisterAsync(string enrolToken, string name, string version, CancellationToken ct, bool test = false)
     {
-        var body = JsonSerializer.SerializeToUtf8Bytes(new { enrolToken, publicKeyPem = _key.PublicKeyPem(), name, version }, Json);
+        var fields = new Dictionary<string, object> { ["enrolToken"] = enrolToken, ["publicKeyPem"] = _key.PublicKeyPem(), ["name"] = name, ["version"] = version };
+        if (test) fields["test"] = true;  // omitted for the real PC
+        var body = JsonSerializer.SerializeToUtf8Bytes(fields, Json);
         using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(BaseUri, "api/register")) { Content = JsonBody(body) };
         using var resp = await _http.SendAsync(req, ct);
         if (resp.StatusCode == HttpStatusCode.Forbidden) throw new HomeAuthException("registration refused (403, wrong enrolment token?)");
@@ -396,14 +399,14 @@ public sealed class HomeLinkService : BackgroundService
             _client ??= CreateClient(settings);
             if (_client.ClientId is null) await RegisterAsync(settings, ct);
             HeartbeatReply reply;
-            try { reply = await _client.HeartbeatAsync(BuildBody(), ct); }
+            try { reply = await _client.HeartbeatAsync(BuildBody(settings.HomeTest), ct); }
             catch (HomeAuthException)
             {
                 // Revoked or lost on the server: register again once, then retry the heartbeat once.
                 _log.LogWarning("home: heartbeat refused with 401, registering again");
                 _client.ForgetRegistration();
                 await RegisterAsync(settings, ct);
-                reply = await _client.HeartbeatAsync(BuildBody(), ct);
+                reply = await _client.HeartbeatAsync(BuildBody(settings.HomeTest), ct);
             }
             ServiceStatus.Instance.HomeReply(reply.DesiredVersion, reply.Hold);
             Changed(true, "home: heartbeat ok (desired {0}, hold {1})", reply.DesiredVersion ?? "-", reply.Hold);
@@ -509,7 +512,7 @@ public sealed class HomeLinkService : BackgroundService
     private async Task RegisterAsync(ShamashSettings settings, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(settings.HomeEnrolToken)) throw new InvalidOperationException("not registered and homeEnrolToken is not set");
-        await _client!.RegisterAsync(settings.HomeEnrolToken, Environment.MachineName, HeartbeatService.AppVersion, ct);
+        await _client!.RegisterAsync(settings.HomeEnrolToken, Environment.MachineName, HeartbeatService.AppVersion, ct, settings.HomeTest);
         _log.LogInformation("home: registered as {ClientId}", _client.ClientId);
     }
 
@@ -534,7 +537,7 @@ public sealed class HomeLinkService : BackgroundService
     private static string Scrub(string message, ShamashSettings s) =>
         string.IsNullOrEmpty(s.HomeEnrolToken) ? message : message.Replace(s.HomeEnrolToken, "***");
 
-    public static HeartbeatBody BuildBody()
+    public static HeartbeatBody BuildBody(bool test = false)
     {
         var st = ServiceStatus.Instance;
         var u = st.UsageToday;
@@ -549,7 +552,8 @@ public sealed class HomeLinkService : BackgroundService
             st.PhoneBattery is { } pb ? new HeartbeatPhone(pb.SeenAt.ToUniversalTime(), pb.Level, pb.Charging) : null,
             new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), null),
             st.UpdateState, st.PendingUpdateVersion,
-            st.CurrentLink());
+            st.CurrentLink(),
+            test ? true : null);
     }
 
     private static bool OfficeInstalled()

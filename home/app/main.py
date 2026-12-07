@@ -103,7 +103,10 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         name = str(data.get("name") or "unnamed")[:100]
-        return {"clientId": db.register(name, pem, data.get("version"))}
+        test = data.get("test", False)
+        if not isinstance(test, bool):
+            return JSONResponse({"error": "bad request"}, status_code=400)
+        return {"clientId": db.register(name, pem, data.get("version"), test)}
 
     @app.post("/api/heartbeat")
     async def heartbeat(request: Request):
@@ -117,6 +120,8 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
         except ValueError:
             return JSONResponse({"error": "bad request"}, status_code=400)
         if "link" in payload and not valid_link(payload["link"]):
+            return JSONResponse({"error": "bad request"}, status_code=400)
+        if not isinstance(payload.get("test", False), bool):
             return JSONResponse({"error": "bad request"}, status_code=400)
         db.add_heartbeat(client["id"], payload)
         desired, hold = db.steering()
