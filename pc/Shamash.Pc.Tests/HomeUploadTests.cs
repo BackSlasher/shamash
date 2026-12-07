@@ -156,6 +156,50 @@ public class HomeUploadTests : IDisposable
     }
 
     [Fact]
+    public async Task Flush_ShipsQueuedLinesAndAHeartbeat_AndReturns()
+    {
+        var sink = new MemoryLogSink();
+        var t0 = DateTimeOffset.UtcNow.AddSeconds(-5);
+        Log(sink, t0, LogEventLevel.Information, "update: applying 0.1.39: window");
+        var h = new FakeHandler((r, b) => Route(r, Quiet));
+        var svc = Service(h, new HomeUploadQueue(), sink);
+        await svc.FlushAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(h.Calls, c => c.Path == "/api/heartbeat");
+        var logs = h.Calls.Single(c => c.Path == "/api/logs");
+        var lines = JsonDocument.Parse(logs.Body).RootElement.GetProperty("lines").EnumerateArray().ToList();
+        Assert.Equal(["update: applying 0.1.39: window"], lines.Select(l => l.GetProperty("message").GetString()));
+    }
+
+    [Fact]
+    public async Task Flush_ReturnsAfterTheTimeout_WhenTheServerHangs()
+    {
+        var h = new HangHandler();
+        var svc = new HomeLinkService(NullLogger<HomeLinkService>.Instance, Settings(), h, _dir, new HomeUploadQueue(), new MemoryLogSink(), new UpdateControl());
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await svc.FlushAsync(TimeSpan.FromMilliseconds(300));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), sw.Elapsed.ToString());
+    }
+
+    [Fact]
+    public async Task Flush_ReturnsAtOnce_WhenHomeIsNotConfigured()
+    {
+        var h = new FakeHandler((r, b) => Ok(Quiet));
+        var off = Settings() with { HomeUrl = null };
+        var svc = new HomeLinkService(NullLogger<HomeLinkService>.Instance, off, h, _dir, new HomeUploadQueue(), new MemoryLogSink(), new UpdateControl());
+        await svc.FlushAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(h.Calls);
+    }
+
+    private sealed class HangHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return null!;
+        }
+    }
+
+    [Fact]
     public async Task LogUpload_SendsOnlyWantedLines_OnceEach()
     {
         var sink = new MemoryLogSink();

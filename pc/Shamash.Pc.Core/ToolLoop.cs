@@ -36,7 +36,7 @@ public sealed record ToolUseRequest(string Id, string Name, JsonElement Input);
 
 /// <summary>One model response: the text and the tool calls it asked for. Raw is the provider's own content, handed back to the conversation.</summary>
 /// <remarks>Searches are the server-side web searches the API ran inside this response (nothing for the client to execute); the loop copies them into the turn record.</remarks>
-public sealed record ModelStep(string Text, IReadOnlyList<ToolUseRequest> ToolUses, object? Raw = null, LlmUsage? Usage = null, IReadOnlyList<ToolCallRecord>? Searches = null);
+public sealed record ModelStep(string Text, IReadOnlyList<ToolUseRequest> ToolUses, object? Raw = null, LlmUsage? Usage = null, IReadOnlyList<ToolCallRecord>? Searches = null, bool Paused = false);
 
 /// <summary>Token counts of one or more model calls (Anthropic usage: input excludes cached tokens). WebSearches is usage.server_tool_use.web_search_requests.</summary>
 public sealed record LlmUsage(int Calls, long Input, long CacheWrite, long CacheRead, long Output, int WebSearches = 0)
@@ -81,11 +81,17 @@ public interface IToolConversation
 
     /// <summary>Appends a plain user turn (the nudge after an empty reply). Default: nothing, for conversations that need no history.</summary>
     void AddUserText(string text) { }
+
+    /// <summary>Appends the assistant turn of a paused <paramref name="step"/> (stop_reason pause_turn) as returned, so the next call continues it. Default: nothing.</summary>
+    void AddAssistantContent(ModelStep step) { }
 }
 
 public static class ToolLoop
 {
     public const int MaxRounds = 8;
+
+    /// <summary>How many times one model call is continued after stop_reason pause_turn.</summary>
+    public const int MaxPauseContinuations = 3;
 
     /// <summary>Sent once when the model's final response has no text.</summary>
     public const string EmptyReplyNudge = "ענה עכשיו במשפט אחד או שניים.";
@@ -112,10 +118,7 @@ public static class ToolLoop
         for (var round = 0; round < MaxRounds; round++)
         {
             ct.ThrowIfCancellationRequested();
-            ModelStep step;
-            using (TurnActivity.Enter("llm")) step = await conversation.NextAsync(tools.Count > 0, ct);
-            UsageScope.Record(step.Usage);
-            RecordSearches(step, calls, log);
+            var step = await CallAsync(conversation, tools.Count > 0, calls, log, ct);
             if (step.ToolUses.Count == 0 || tools.Count == 0) return step.Text;
 
             var results = new List<(string, ToolResult)>();
@@ -133,6 +136,25 @@ public static class ToolLoop
         UsageScope.Record(last.Usage);
         RecordSearches(last, calls, log);
         return last.Text;
+    }
+
+    /// <summary>One model call; while the reply is a pause_turn, appends it and calls again (at most <see cref="MaxPauseContinuations"/> times). Past the cap the last reply stands.</summary>
+    private static async Task<ModelStep> CallAsync(IToolConversation conversation, bool withTools, List<ToolCallRecord> calls, ILogger? log, CancellationToken ct)
+    {
+        ModelStep step;
+        using (TurnActivity.Enter("llm")) step = await conversation.NextAsync(withTools, ct);
+        UsageScope.Record(step.Usage);
+        RecordSearches(step, calls, log);
+        for (var n = 1; step.Paused && n <= MaxPauseContinuations; n++)
+        {
+            log?.LogInformation("llm: pause_turn, continuing ({N}/{Max})", n, MaxPauseContinuations);
+            ct.ThrowIfCancellationRequested();
+            conversation.AddAssistantContent(step);
+            using (TurnActivity.Enter("llm")) step = await conversation.NextAsync(withTools, ct);
+            UsageScope.Record(step.Usage);
+            RecordSearches(step, calls, log);
+        }
+        return step;
     }
 
     /// <summary>Server-side searches show in the turn record like tool calls; one log line each.</summary>

@@ -311,6 +311,8 @@ public sealed class HomeLinkService : BackgroundService
     private bool? _lastOk;
     private bool? _lastUploadOk;
     private DateTimeOffset _logsUploadedUntil = DateTimeOffset.MinValue;
+    /// <summary>One tick or flush at a time, so the log cursor and the queue are not raced.</summary>
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
     public HomeLinkService(ILogger<HomeLinkService> log)
     {
@@ -359,8 +361,35 @@ public sealed class HomeLinkService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Ships what is pending right now (a heartbeat, queued turns, new log lines) and returns when done or after
+    /// <paramref name="timeout"/>, whichever is first. For callers about to end the process (the update restart).
+    /// Never throws; returns at once when the home link is not configured.
+    /// </summary>
+    public async Task FlushAsync(TimeSpan timeout)
+    {
+        try
+        {
+            var settings = _settings ?? ShamashSettings.LoadDefault();
+            if (string.IsNullOrEmpty(settings.HomeUrl)) return;
+            using var cts = new CancellationTokenSource(timeout);
+            var work = TickAsync(settings, cts.Token);
+            // TickAsync honours the token, but a hung handler must not hold the caller either.
+            await Task.WhenAny(work, Task.Delay(timeout + TimeSpan.FromMilliseconds(200)));
+        }
+        catch (Exception e) { _log.LogWarning("home: flush failed: {Error}", e.GetType().Name + ": " + e.Message); }
+    }
+
     /// <summary>One registration-if-needed plus heartbeat. Never throws; returns success.</summary>
     public async Task<bool> TickAsync(ShamashSettings settings, CancellationToken ct)
+    {
+        try { await _gate.WaitAsync(ct); }
+        catch (OperationCanceledException) { return false; }
+        try { return await TickLockedAsync(settings, ct); }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<bool> TickLockedAsync(ShamashSettings settings, CancellationToken ct)
     {
         try
         {

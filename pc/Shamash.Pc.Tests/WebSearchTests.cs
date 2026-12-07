@@ -118,4 +118,49 @@ public class WebSearchTests
         Assert.Contains("משני חיפושים", ClaudeReplyModel.WebSearchRule);
         Assert.Contains("השעה והתאריך הנוכחיים", ClaudeReplyModel.SystemPrompt);
     }
+
+    private sealed class PauseScript(params ModelStep[] steps) : IToolConversation
+    {
+        public int Calls, Echoed;
+        public Task<ModelStep> NextAsync(bool withTools, CancellationToken ct) => Task.FromResult(steps[Calls++]);
+        public void AddToolResults(ModelStep step, IReadOnlyList<(string Id, ToolResult Result)> results) => throw new InvalidOperationException("no tool should run");
+        public void AddAssistantContent(ModelStep step) => Echoed++;
+    }
+
+    private static ModelStep Paused(string text) => new(text, [], null, new LlmUsage(1, 1, 0, 0, 1), null, true);
+
+    [Fact]
+    public async Task Loop_PauseTurn_ContinuesAndCountsTheExtraCall()
+    {
+        var conv = new PauseScript(Paused(""), new ModelStep("בדקתי, זה עונה", [], null, new LlmUsage(1, 2, 0, 0, 3)));
+        var scope = UsageScope.Begin();
+        var text = await ToolLoop.RunAsync(conv, [new NoopTool()], [], NullLogger.Instance, CancellationToken.None);
+        Assert.Equal("בדקתי, זה עונה", text);
+        Assert.Equal(2, conv.Calls);
+        Assert.Equal(1, conv.Echoed);
+        Assert.Equal(2, scope.Total.Calls);
+    }
+
+    [Fact]
+    public async Task Loop_PauseTurn_StopsAtTheCap_AndUsesTheTextThatCameBack()
+    {
+        var conv = new PauseScript(Paused("a"), Paused("b"), Paused("c"), Paused("חלקי"));
+        var scope = UsageScope.Begin();
+        var text = await ToolLoop.RunAsync(conv, [new NoopTool()], [], NullLogger.Instance, CancellationToken.None);
+        Assert.Equal("חלקי", text);
+        Assert.Equal(4, conv.Calls);
+        Assert.Equal(3, conv.Echoed);
+        Assert.Equal(4, scope.Total.Calls);
+    }
+
+    [Fact]
+    public void EchoPausedContent_KeepsServerToolBlocks()
+    {
+        var msg = JsonSerializer.Deserialize<Message>(ResponseJson)!;
+        var json = JsonSerializer.Serialize(ClaudeReplyModel.EchoPausedContent(msg.Content));
+        Assert.Contains("srvtoolu_1", json);
+        Assert.Contains("server_tool_use", json);
+        Assert.Contains("web_search_tool_result", json);
+        Assert.Contains("encrypted_content", json);
+    }
 }

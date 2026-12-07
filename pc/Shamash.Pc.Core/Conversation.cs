@@ -497,6 +497,24 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         return (sb.ToString(), uses, searches);
     }
 
+    /// <summary>A paused response's content as request blocks: text, and the server_tool_use / web_search_tool_result blocks the API needs back to continue.</summary>
+    public static List<ContentBlockParam> EchoPausedContent(IEnumerable<ContentBlock> content)
+    {
+        var assistant = new List<ContentBlockParam>();
+        foreach (var block in content)
+        {
+            if (block.TryPickText(out TextBlock? t) && t is not null)
+            {
+                if (t.Text.Length > 0) assistant.Add(new TextBlockParam { Text = t.Text });
+            }
+            else if (block.TryPickServerToolUse(out ServerToolUseBlock? s) && s is not null)
+                assistant.Add(JsonSerializer.Deserialize<ServerToolUseBlockParam>(JsonSerializer.Serialize(s))!);
+            else if (block.TryPickWebSearchToolResult(out WebSearchToolResultBlock? r) && r is not null)
+                assistant.Add(JsonSerializer.Deserialize<WebSearchToolResultBlockParam>(JsonSerializer.Serialize(r))!);
+        }
+        return assistant;
+    }
+
     /// <summary>The Anthropic SDK side of the tool loop: Messages.Create, content echo, tool_result turns.</summary>
     private sealed class SdkConversation(AnthropicClient client, string model, IReadOnlyList<IAgentTool> tools, List<MessageParam> messages, bool webSearch) : IToolConversation
     {
@@ -513,10 +531,14 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
             var ru = response.Usage;
             var usage = new LlmUsage(1, ru.InputTokens, ru.CacheCreationInputTokens ?? 0, ru.CacheReadInputTokens ?? 0, ru.OutputTokens,
                 (int)(ru.ServerToolUse?.WebSearchRequests ?? searches.Count));
-            return new ModelStep(text, uses, response.Content, usage, searches);
+            return new ModelStep(text, uses, response.Content, usage, searches, response.StopReason == StopReason.PauseTurn);
         }
 
         public void AddUserText(string text) => messages.Add(new UserMessageParam { Content = text });
+
+        /// <summary>pause_turn: echo the content as returned, server tool blocks included, and send no new user turn.</summary>
+        public void AddAssistantContent(ModelStep step) =>
+            messages.Add(new AssistantMessageParam { Content = EchoPausedContent((IReadOnlyList<ContentBlock>)step.Raw!) });
 
         public void AddToolResults(ModelStep step, IReadOnlyList<(string Id, ToolResult Result)> results)
         {

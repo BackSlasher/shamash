@@ -6,8 +6,11 @@ using Velopack.Sources;
 namespace Shamash.Pc;
 
 /// <summary>Checks GitHub Releases for a new version and applies it inside the update window.</summary>
-public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundService
+public sealed class UpdateService(ILogger<UpdateService> log, HomeLinkService? home = null) : BackgroundService
 {
+    /// <summary>The longest the restart waits for the pending log lines and a heartbeat to reach the home server.</summary>
+    internal static readonly TimeSpan FlushTimeout = TimeSpan.FromSeconds(5);
+
     private static readonly TimeSpan WindowPoll = TimeSpan.FromMinutes(5);
 
     /// <summary>How often the service notes that it is awake (a sleeping PC stops the ticks).</summary>
@@ -128,6 +131,12 @@ public sealed class UpdateService(ILogger<UpdateService> log) : BackgroundServic
 
                     log.LogInformation("update: applying {Version}: {Reason}", v, now ? "SHAMASH_UPDATE_NOW=1" : reason);
                     status.UpdateChecked($"applying {v}", v);
+                    if (home is not null)
+                    {
+                        // The restart kills the process: ship the update lines first, but never let the flush hold the update.
+                        try { await home.FlushAsync(FlushTimeout); }
+                        catch (Exception e) { log.LogWarning("update: flush before restart failed: {Error}", e.Message); }
+                    }
                     mgr.ApplyUpdatesAndRestart(update);
                     return;
                 }
