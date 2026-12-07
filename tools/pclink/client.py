@@ -6,13 +6,16 @@
                                                       --no-tts: PC skips speech synthesis, no reply WAV, exit 0)
     client.py wss://host:8777/ --tool <name> '<json input>'      (run one tool directly, test aid)
 
-    client.py wss://host:8777/ --reset                             (clear the conversation history, test aid)
+    client.py wss://host:8777/ --reset                             (clear the conversation history and pending notifies, test aid)
+    client.py wss://host:8777/ --listen [seconds]                  (the idle phone's role: wait for one `notify`, ack it)
 
 TLS and token (the PC link is wss:// with a self-signed certificate and a shared token, docs/link-protocol.md):
   --insecure       do not verify the certificate at all
   --pin <sha256>   accept only the server certificate with this SHA-256 (lowercase hex of the DER), no hostname check
   --token <t>      the link token (default: environment SHAMASH_LINK_TOKEN); sent in the first message of every socket
 
+--listen opens a `listen` socket (docs/link-protocol.md, "Notify"), waits up to `seconds` (default 60) for one `notify`, prints
+`notify <id> job <n>: <text> (<bytes> audio bytes)`, answers `notify_ack` and exits 0; exit 1 and `error: no notify within N s` on timeout.
 --reset prints "reset_ok" (exit 0) or "error: ..." (exit 2). Needs allowTextTurns on the PC.
 --tool prints the tool's result (or "error: <message>") to stdout verbatim. Exit 0 on result,
 2 on error, 3 on unknown tool. Needs allowTextTurns on the PC.
@@ -24,6 +27,7 @@ A `working` keep-alive from the PC is not printed with the rest; it goes to stde
 (or `working llm 5000ms`), so a human sees that a long turn is alive. Other message types a client does not know are ignored.
 """
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
@@ -167,6 +171,36 @@ async def run_reset(url: str) -> int:
     return 2
 
 
+async def run_listen(url: str, seconds: float) -> int:
+    async with connect(url) as ws:
+        await ws.send(json.dumps({"type": "hello", "token": TOKEN, "mode": "listen", "device": "pclink-client.py"}))
+        loop = asyncio.get_running_loop()
+        end = loop.time() + seconds
+        while True:
+            left = end - loop.time()
+            if left <= 0:
+                print(f"error: no notify within {seconds:g} s")
+                return 1
+            try:
+                msg = await asyncio.wait_for(ws.recv(), timeout=left)
+            except asyncio.TimeoutError:
+                print(f"error: no notify within {seconds:g} s")
+                return 1
+            except websockets.ConnectionClosed:
+                print("error: the PC closed the listen socket")
+                return 2
+            if isinstance(msg, bytes):
+                continue
+            m = json.loads(msg)
+            if m.get("type") != "notify":
+                continue
+            audio = len(base64.b64decode(m["audio"])) if m.get("audio") else 0
+            print(f"notify {m.get('id')} job {m.get('jobId')}: {m.get('text')} ({audio} audio bytes)", flush=True)
+            await ws.send(json.dumps({"type": "notify_ack", "id": m.get("id")}))
+            await asyncio.sleep(0.5)  # let the PC read the ack before the socket closes
+            return 0
+
+
 async def run_tool(url: str, name: str, raw_input: str) -> int:
     try:
         tool_input = json.loads(raw_input)
@@ -208,6 +242,14 @@ if __name__ == "__main__":
             else:
                 TOKEN = argv[i + 1]
             del argv[i:i + 2]
+    if "--listen" in argv:
+        i = argv.index("--listen")
+        secs = 60.0
+        if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+            secs = float(argv[i + 1])
+            del argv[i + 1]
+        del argv[i]
+        sys.exit(asyncio.run(run_listen(argv[0], secs)))
     if "--reset" in argv:
         sys.exit(asyncio.run(run_reset(argv[0])))
     if "--tool" in argv:

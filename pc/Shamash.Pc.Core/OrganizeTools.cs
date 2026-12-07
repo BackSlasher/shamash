@@ -117,7 +117,7 @@ public sealed record NearPassBudget(
     public string Read(string path) => (Reader ?? DocumentReader.ReadText)(path, MaxChars);
 }
 
-public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStore store, int maxFiles = ShamashSettings.DefaultMaxOrganizeFiles, NearPassBudget? nearBudget = null) : IAgentTool
+public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStore store, int maxFiles = ShamashSettings.DefaultMaxOrganizeFiles, NearPassBudget? nearBudget = null) : IBackgroundTool
 {
     public const string PartialLine = "near-duplicate check: partial (time budget)";
     private readonly NearPassBudget _budget = nearBudget ?? new NearPassBudget();
@@ -337,8 +337,11 @@ public sealed class FindDuplicatesTool(IReadOnlyList<string> roots, OrganizeStor
     }
 }
 
-public sealed class ApplyPlanTool(OrganizeStore store) : IAgentTool
+public sealed class ApplyPlanTool(OrganizeStore store) : IBackgroundTool
 {
+    /// <summary>A move run that the turn ending must not cut short: it finishes in the background (journal written either way).</summary>
+    public bool MustFinish => true;
+
     public string Name => "apply_plan";
     public string Description =>
         "Carries out a plan from find_duplicates: moves the extra copies into the כפולים subfolder. Never deletes, never overwrites. " +
@@ -406,8 +409,10 @@ public sealed class ApplyPlanTool(OrganizeStore store) : IAgentTool
     }
 }
 
-public sealed class UndoPlanTool(OrganizeStore store) : IAgentTool
+public sealed class UndoPlanTool(OrganizeStore store) : IBackgroundTool
 {
+    public bool MustFinish => true;
+
     public string Name => "undo_plan";
     public string Description => "Reverts a whole deduplication plan applied with apply_plan (all its moves at once). Use this when the user wants the folder back as it was after organising. Not for sorting sittings. Moves the files back using the move journal; never overwrites. " +
         "plan_id is optional: without it the most recently applied plan that has not been undone is reverted (plan ids are not remembered between turns, so normally leave it out). The result names the plan that was undone.";

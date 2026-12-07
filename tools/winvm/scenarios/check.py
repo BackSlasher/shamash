@@ -4,6 +4,9 @@
     check.py <scenario.json> [--url wss://127.0.0.1:8777/] [--insecure | --pin <sha256>] [--tts]
     check.py --clean-only          (just the clean-desktop step; run.sh calls it before --install)
 
+A turn may carry "expect_notify": true (or {"within_s": N}): after the turn a listen socket waits for the PC's `notify`
+(background job result), requires a non-empty text and acks it.
+
 Prints PASS or FAIL <name>: <reason> and exits 0/1. Assertions are about tool names, result
 prefixes, timing and end state, never about the model's wording. See README.md for the format.
 """
@@ -121,6 +124,20 @@ def working_count(stderr: str) -> int:
     return sum(1 for line in stderr.splitlines() if line.startswith("working "))
 
 
+def expect_notify(spec: dict | bool, url: str) -> list[str]:
+    """After the turn: a listen socket waits up to `within_s` (default 90) for the PC's `notify` (a background job finished),
+    checks its text is not empty (never its wording) and acks it. client.py --listen does the waiting and the ack."""
+    within = 90 if spec is True else int(spec.get("within_s", 90))
+    r = subprocess.run([CLIENT, url, *TLS, "--listen", str(within)], capture_output=True, text=True, timeout=within + 60)
+    out = (r.stdout + r.stderr).strip()
+    if r.returncode != 0:
+        return [f"expected a notify within {within} s: {out[-300:]}"]
+    line = next((l for l in out.splitlines() if l.startswith("notify ")), "")
+    text = line.partition(": ")[2].rpartition(" (")[0].strip()
+    print(f"  {line}")
+    return [] if text else ["the notify text was empty"]
+
+
 def run_turn(turn: dict, url: str, tts: bool = False) -> list[str]:
     before, _ = newest_turn()
     t0 = time.time()
@@ -143,6 +160,8 @@ def run_turn(turn: dict, url: str, tts: bool = False) -> list[str]:
         print(f"  {seen} working keep-alive message(s) seen")
     if turn.get("expect_working") and not seen:
         errs.append("expected at least one `working` keep-alive message from the PC, saw none")
+    if turn.get("expect_notify"):
+        errs += expect_notify(turn["expect_notify"], url)
     return errs
 
 

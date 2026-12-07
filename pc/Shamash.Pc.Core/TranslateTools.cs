@@ -111,7 +111,7 @@ public sealed class ClaudeTranslator(string? apiKey, string model, Func<string, 
     }
 }
 
-public sealed class TranslateDocumentTool(IReadOnlyList<string> roots, ITranslator translator) : IAgentTool
+public sealed class TranslateDocumentTool(IReadOnlyList<string> roots, ITranslator translator) : IBackgroundTool
 {
     public const int BatchSize = 40;
     public const int BatchMaxChars = 15000;

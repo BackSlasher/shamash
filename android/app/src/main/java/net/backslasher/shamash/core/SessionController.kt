@@ -27,6 +27,8 @@ import net.backslasher.shamash.audio.Cues
 import net.backslasher.shamash.audio.WavWriter
 import net.backslasher.shamash.config.ShamashConfig
 import net.backslasher.shamash.config.TriggerMode
+import net.backslasher.shamash.link.LinkMessage
+import net.backslasher.shamash.link.NotifyPlayer
 import net.backslasher.shamash.link.ReplyProvider
 import net.backslasher.shamash.storage.ConfigInfo
 import net.backslasher.shamash.storage.Latency
@@ -56,6 +58,10 @@ class SessionController(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Link mode: plays the PC's reply after the transcript. Null in standalone mode. */
     private val replyProvider: ReplyProvider? = null,
+    /** Link mode: plays the audio of a background-job notify (null: the text is shown for a moment only). */
+    private val notifyPlayer: NotifyPlayer? = null,
+    /** Called once a notify has been played or dismissed; the PC keeps it until then. */
+    private val notifyAck: (Int) -> Unit = {},
 ) {
     private val _model = MutableStateFlow(ScreenModel())
     val model: StateFlow<ScreenModel> = _model.asStateFlow()
@@ -73,6 +79,63 @@ class SessionController(
     private var speakJob: Job? = null
     private var errorTimer: Job? = null
     @Volatile private var replyInFlight = false
+
+    // ---- background-job notifies (docs/link-protocol.md, "Notify") ----
+    private val notifyQueue = ArrayDeque<LinkMessage.Notify>()
+    private var currentNotify: LinkMessage.Notify? = null
+    private val ackedNotifyIds = LinkedHashSet<Int>()
+
+    init {
+        // Whenever the screen comes back to idle, speak what is waiting.
+        scope.launch { _model.collect { if (it.state == ShamashState.IDLE) playNextNotify() } }
+    }
+
+    /**
+     * The PC pushed a notify. It is spoken at once when the phone is idle (green reply screen, then back to idle) and
+     * otherwise queued until the screen is idle again: never while recording, working or speaking. Acked when played or
+     * dismissed by a tap; a resend of one already acked is acked again without playing. Main thread only.
+     */
+    fun onNotify(n: LinkMessage.Notify) {
+        if (n.id in ackedNotifyIds) {
+            notifyAck(n.id)
+            return
+        }
+        if (currentNotify?.id == n.id || notifyQueue.any { it.id == n.id }) return
+        notifyQueue.addLast(n)
+        playNextNotify()
+    }
+
+    /** Notifies waiting for the screen to be idle (the one being spoken is not counted). */
+    val pendingNotifies: Int get() = notifyQueue.size
+
+    private fun playNextNotify() {
+        if (_model.value.state != ShamashState.IDLE || currentNotify != null) return
+        val n = notifyQueue.removeFirstOrNull() ?: return
+        currentNotify = n
+        lastFinal = ""
+        lastReply = n.text
+        _model.value = ScreenModel(ShamashState.SPEAKING, "", false, reply = n.text)
+        speakJob = scope.launch {
+            try {
+                notifyPlayer?.play(n.audio, n.sampleRate)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The text is on screen; an audio failure must not keep the notify in the queue forever.
+            }
+            if (currentNotify?.id == n.id) {
+                finishNotify(n)
+                _model.value = idleModel() // the collector then plays the next one
+            }
+        }
+    }
+
+    private fun finishNotify(n: LinkMessage.Notify) {
+        currentNotify = null
+        ackedNotifyIds.add(n.id)
+        while (ackedNotifyIds.size > MAX_REMEMBERED_NOTIFIES) ackedNotifyIds.remove(ackedNotifyIds.first())
+        notifyAck(n.id)
+    }
 
     // ---- input ----
 
@@ -132,6 +195,7 @@ class SessionController(
             cancelReply()
             return
         }
+        currentNotify?.let { finishNotify(it) } // a tap dismisses a notify; the text stays on the idle screen
         speakJob?.cancel()
         speakJob = null
         _model.value = idleModel()
@@ -485,6 +549,7 @@ class SessionController(
     private companion object {
         const val SKIP_STREAM_MS = 200
         const val NOTHING_HEARD_SHOWN_MS = 3_000L
+        const val MAX_REMEMBERED_NOTIFIES = 50
     }
 
     private fun describe(e: Throwable): String = e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName

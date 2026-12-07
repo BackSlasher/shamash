@@ -18,7 +18,22 @@ public interface IAgentTool
 public sealed record ToolImage(byte[] Data, string MediaType, int Width, int Height);
 
 /// <summary>What a tool returns: the text, and optionally a picture the model gets to see next to it.</summary>
-public sealed record ToolResult(string Text, ToolImage? Image = null);
+/// <remarks>RecordText, when set, is what the turn record shows as the result instead of Text (a promoted job: the model is told "still running as job N", the record says "promoted to job N").</remarks>
+public sealed record ToolResult(string Text, ToolImage? Image = null, string? RecordText = null);
+
+/// <summary>
+/// A tool that may outlive the turn: still running after the promotion threshold (15 s), the call is promoted to a
+/// background job (<see cref="JobManager"/>). Only tools that never ask the user a question and whose run does not depend
+/// on the turn belong here.
+/// </summary>
+public interface IBackgroundTool : IAgentTool
+{
+    /// <summary>True for tools that change things (apply_plan): the run is never cancelled by the turn ending or being cancelled, it finishes in the background.</summary>
+    bool MustFinish => false;
+
+    /// <summary>False for a call that must stay in the foreground whatever its length (wait_for_test with sync=true, the keep-alive scenario).</summary>
+    bool CanPromote(JsonElement input) => true;
+}
 
 /// <summary>
 /// A tool whose result can carry an image. Kept apart from <see cref="IAgentTool"/> so the many text-only tools stay
@@ -183,6 +198,9 @@ public static class ToolLoop
         {
             try
             {
+                if (tool is IBackgroundTool bg && bg.CanPromote(use.Input) && JobContext.Current is { } jobs)
+                    result = await jobs.Jobs.RunAsync(bg, use.Input, jobs.NoTts, ct);
+                else
                 result = tool is IRichAgentTool rich
                     ? await rich.RunRichAsync(use.Input, ct)
                     : new ToolResult(await tool.RunAsync(use.Input, ct));
@@ -193,7 +211,8 @@ public static class ToolLoop
         var input = Compact(use.Input);
         var text = result.Text;
         var imageBytes = result.Image?.Data.Length ?? 0;
-        calls.Add(new ToolCallRecord(use.Name, input, sw.ElapsedMilliseconds, text.Length, text.Length <= 80 ? text : text[..80], imageBytes));
+        var shown = result.RecordText ?? text;
+        calls.Add(new ToolCallRecord(use.Name, input, sw.ElapsedMilliseconds, text.Length, shown.Length <= 80 ? shown : shown[..80], imageBytes));
         log?.LogInformation("tool: {Name} {Input} -> {Chars} chars, {ImageBytes} image bytes in {Ms} ms", use.Name, input, text.Length, imageBytes, sw.ElapsedMilliseconds);
         return result;
     }

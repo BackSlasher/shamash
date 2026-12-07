@@ -91,6 +91,8 @@ Request:
 ```json
 { "turns": [ { "turnId": "pclink-20261127-130730", "time": "2026-11-27T13:07:30Z", "record": { "...": "the per-turn JSON" } } ] }
 ```
+A finished background job (docs/link-protocol.md, "Notify") uploads one more record of this kind, `turnId` `pclink-<time>-job<N>` (not written under `pclink/`), with `"kind":"job"`, `transcript` `job N: <tool>` and `reply` the spoken notify text so the server's turn pages show it unchanged, plus `job` (`id`, `tool`, `input`, `seconds`, `resultChars`, `resultPrefix`, `notifyId`), `timingsMs.total` (job runtime), `ttsBytes`, empty `toolCalls`, `usage` of the summary call and `done`. The log lines `job N: ...` and `notify N: ...` are uploaded with the other turn lines.
+
 At most 200 per call (the PC sends up to 50). `turnId` is the base name of the file the PC writes under `pclink/`
 and is unique per client; `record` is that file's content as is (it carries, among others, `audioMs`: milliseconds of microphone
 audio the PC received for the turn, 16 kHz mono 16-bit, so a double tap (~400) reads differently from a silent 6 s turn). Items whose `(client, turnId)` already exist are

@@ -38,6 +38,13 @@ public interface IToolReplyModel : IReplyModel
     Task<string> ReplyAsync(IReadOnlyList<ChatTurn> history, string userText, List<ToolCallRecord> toolCalls, CancellationToken ct);
 }
 
+/// <summary>A reply model that can answer a background-job note without tools: one more call in the same conversation (docs/link-protocol.md, "Notify").</summary>
+public interface IJobSummaryModel
+{
+    /// <summary>History as for a turn; <paramref name="note"/> is the system-style user message that carries the job result. Returns the spoken summary.</summary>
+    Task<string> SummarizeAsync(IReadOnlyList<ChatTurn> history, string note, CancellationToken ct);
+}
+
 public interface ITextToSpeech
 {
     /// <summary>Raw 16 kHz mono 16-bit little-endian PCM, as chunks arrive. Chunks have even length.</summary>
@@ -105,8 +112,26 @@ public sealed class TurnResult
 }
 
 /// <summary>Runs one conversation turn: STT, LLM, TTS, against an abstract sender. Holds the running history.</summary>
-public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpeech tts, ILogger log, bool allowTextTurns = false, IReadOnlyList<IAgentTool>? tools = null, TimeProvider? clock = null)
+public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpeech tts, ILogger log, bool allowTextTurns = false, IReadOnlyList<IAgentTool>? tools = null, TimeProvider? clock = null, TimeSpan? jobPromoteAfter = null)
 {
+    /// <summary>Spoken when the summary call fails or returns nothing.</summary>
+    public const string FallbackNotify = "סיימתי, אבל לא הצלחתי לסכם. תשאל אותי מה מצאתי.";
+    public const int JobNoteMaxChars = 4000;
+
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+    private int _turnsInFlight;
+    private TaskCompletionSource? _quiet;
+
+    /// <summary>Tools promoted to background jobs after the threshold (docs/link-protocol.md, "Notify").</summary>
+    public JobManager Jobs => _jobs ??= new JobManager(_time, jobPromoteAfter ?? JobManager.PromoteAfterFromEnvironment(), log, OnJobFinishedAsync);
+    private JobManager? _jobs;
+
+    /// <summary>Spoken job results waiting for (or being sent to) the phone's listen socket.</summary>
+    public NotifyHub Notifications { get; } = new(log);
+
+    /// <summary>Where a finished job's record goes (default: the home upload queue, like a turn record). Tests replace it.</summary>
+    public Action<HomeTurn> JobRecordSink { get; set; } = HomeUploadQueue.Instance.Enqueue;
+
     /// <summary>The tools the conversation uses; the link's direct `tool` message (test aid) looks them up here.</summary>
     public IReadOnlyList<IAgentTool> Tools { get; } = tools ?? [];
 
@@ -147,7 +172,7 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
             new ElevenLabsSpeechToText(http, settings.ElevenLabsKey),
             llm,
             new ElevenLabsTextToSpeech(http, settings.ElevenLabsKey, settings.TtsVoiceId),
-            log, settings.AllowTextTurns, tools);
+            log, settings.AllowTextTurns, tools, jobPromoteAfter: TimeSpan.FromSeconds(settings.JobPromoteSeconds));
     }
 
     /// <summary>
@@ -191,9 +216,31 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
 
     public async Task<TurnResult> RunAsync(byte[] pcm, int sampleRate, ITurnSender rawSender, CancellationToken ct, string? text = null, bool noTts = false)
     {
+        lock (_lock) _turnsInFlight++;
+        try { return await RunTurnAsync(pcm, sampleRate, rawSender, ct, text, noTts); }
+        finally
+        {
+            lock (_lock)
+                if (--_turnsInFlight == 0) { _quiet?.TrySetResult(); _quiet = null; }
+        }
+    }
+
+    /// <summary>Completes when no turn is running; a finished job waits for it so its note never lands inside a turn's history.</summary>
+    private Task WhenQuiet()
+    {
+        lock (_lock)
+        {
+            if (_turnsInFlight == 0) return Task.CompletedTask;
+            return (_quiet ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+    }
+
+    private async Task<TurnResult> RunTurnAsync(byte[] pcm, int sampleRate, ITurnSender rawSender, CancellationToken ct, string? text, bool noTts)
+    {
         var result = new TurnResult { AudioMs = pcm.Length * 1000L / (sampleRate * 2) };
         var usage = UsageScope.Begin();
-        var time = clock ?? TimeProvider.System;
+        JobContext.Begin(Jobs, allowTextTurns && noTts && !string.IsNullOrWhiteSpace(text));
+        var time = _time;
         var activity = TurnActivity.Begin(time);
         // One frame at a time: the keep-alive ticker shares this writer with the turn.
         ITurnSender sender = new SerializedSender(rawSender);
@@ -340,6 +387,78 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
             log.LogInformation("turn: done total {Ms} ms", result.TotalMs);
         }
     }
+
+    /// <summary>The user-role note that puts a finished job's result into the conversation history.</summary>
+    public static string JobNote(FinishedJob job) =>
+        $"[הודעת מערכת, לא מהמשתמש] המשימה ברקע מספר {job.Id} ({job.Tool}) הסתיימה אחרי {(long)Math.Round(job.Elapsed.TotalSeconds)} שניות. תוצאת הכלי:\n" +
+        ToolText.Truncate(job.Result, JobNoteMaxChars) +
+        "\nענה עכשיו בעברית מדוברת, במשפט אחד או שניים שמתחילים במילה \"סיימתי:\" ומסכמים למשתמש את התוצאה. אם התוצאה היא שגיאה, אמור בפשטות שלא הצלחת.";
+
+    /// <summary>
+    /// A promoted job finished: wait until no turn is running, ask the model for the spoken summary (one more call, same
+    /// history), append note and summary to the history, synthesise it and queue the notify for the phone.
+    /// </summary>
+    private async Task OnJobFinishedAsync(FinishedJob job)
+    {
+        await WhenQuiet();
+        var usage = UsageScope.Begin();
+        var sw = Stopwatch.StartNew();
+        var note = JobNote(job);
+        string text;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var raw = llm is IJobSummaryModel sm
+                ? await sm.SummarizeAsync(HistorySnapshot(), note, cts.Token)
+                : await llm.ReplyAsync(HistorySnapshot(), note, cts.Token);
+            text = raw.Trim();
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("job {Id}: summary failed: {Type}: {Message}", job.Id, e.GetType().Name, e.Message);
+            text = "";
+        }
+        if (text.Length == 0) text = FallbackNotify;
+        Append(note, text);
+        var audio = job.NoTts ? null : await SynthesizeNotifyAsync(text, job.Id);
+        var notifyId = Notifications.Enqueue(job.Id, text, audio);
+        log.LogInformation("job {Id}: notify {Notify} queued, {Chars} chars, {Bytes} audio bytes, summary in {Ms} ms", job.Id, notifyId, text.Length, audio?.Length ?? 0, sw.ElapsedMilliseconds);
+
+        var u = usage.Total;
+        var stamp = _time.GetUtcNow();
+        var json = JsonSerializer.Serialize(new
+        {
+            kind = "job",
+            transcript = $"job {job.Id}: {job.Tool}",
+            reply = text,
+            job = new { id = job.Id, tool = job.Tool, input = job.Input, seconds = (long)Math.Round(job.Elapsed.TotalSeconds), resultChars = job.Result.Length, resultPrefix = job.Result.Length <= 80 ? job.Result : job.Result[..80], notifyId },
+            timingsMs = new { total = (long)job.Elapsed.TotalMilliseconds },
+            ttsBytes = audio?.Length ?? 0,
+            toolCalls = Array.Empty<object>(),
+            usage = new { calls = u.Calls, input = u.Input, cacheWrite = u.CacheWrite, cacheRead = u.CacheRead, output = u.Output, webSearches = u.WebSearches },
+            done = true,
+        }, new JsonSerializerOptions(TurnJson.Options) { WriteIndented = true });
+        try { JobRecordSink(new HomeTurn($"pclink-{stamp:yyyyMMdd-HHmmss}-job{job.Id}", stamp, json)); }
+        catch (Exception e) { log.LogWarning("job {Id}: record not queued: {Message}", job.Id, e.Message); }
+    }
+
+    private async Task<byte[]?> SynthesizeNotifyAsync(string text, int jobId)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var ms = new MemoryStream();
+            await foreach (var chunk in tts.SynthesizeAsync(text, cts.Token)) ms.Write(chunk.Span);
+            var bytes = ms.ToArray();
+            if ((bytes.Length & 1) == 1) bytes = bytes[..^1];
+            return bytes.Length == 0 ? null : bytes;
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("job {Id}: notify audio failed, sending text only: {Message}", jobId, e.Message);
+            return null;
+        }
+    }
 }
 
 public sealed class EchoReplyModel : IReplyModel
@@ -347,7 +466,7 @@ public sealed class EchoReplyModel : IReplyModel
     public Task<string> ReplyAsync(IReadOnlyList<ChatTurn> history, string userText, CancellationToken ct) => Task.FromResult(userText);
 }
 
-public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList<IAgentTool>? tools = null, ILogger? log = null, bool webSearch = false) : IToolReplyModel
+public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList<IAgentTool>? tools = null, ILogger? log = null, bool webSearch = false) : IToolReplyModel, IJobSummaryModel
 {
     public const string SystemPrompt =
         "אתה שַׁמָּשׁ, עוזר קולי לאדם מבוגר, איש אקדמיה דובר עברית. ענה תמיד בעברית, במשפט אחד עד שלושה, בשפה מדוברת וברורה. התשובה מוקראת בקול, לכן בלי רשימות, בלי סימני עיצוב, בלי אימוג'י ובלי קישורים. אם לא הבנת, שאל שאלה קצרה. " +
@@ -366,6 +485,7 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         "ההודעות ב-Outlook יכולות לכלול קבצים מצורפים, ו-read_mail מונה אותם. כשהוא שואל על משהו שכתוב בקובץ מצורף (\"מה חוות הדעת שבמייל?\"), קרא ל-save_attachment עם מספר הקובץ ואז ל-read_document עם הנתיב שחזר, ואמור \"שמרתי את הקובץ המצורף ואני קורא אותו\" ואז סכם. אם יש כמה קבצים מצורפים ולא ברור איזה, שאל. אם הכלי אומר שסוג הקובץ לא נתמך, אמור לו בפשטות שאת הקובץ הזה אי אפשר לקרוא. לעולם אל תריץ קובץ מצורף ואל תמחק הודעות. " +
         "אם ביקשו ממך משהו שאף כלי לא יודע לעשות, קרא ל-report_missing_feature עם הבקשה במילים שלו, ואז אמור בקצרה שאת זה אתה עוד לא יודע לעשות ושהבקשה נרשמה. " +
         "אם הוא מתאר משהו על המסך שהוא לא מבין (חלון שנפתח, שאלה שהמחשב שואל), או שכלי נכשל בלי סיבה ברורה, קרא ל-look_at_screen ואם צריך גם ל-describe_window, ואמור לו בפשטות מה יש על המסך ומה אפשר לעשות. כדי לצאת ממצב כזה עדיף לסגור את החלון (close_window) או ללחוץ על ביטול או לא, מאשר ללחוץ על אישור. אל תלחץ על כפתור שמאשר, מסכים, קונה, מוחק או שולח משהו בלי שהוא אמר כן בבירור. בכלי החלונות הכלליים (list_windows, describe_window, click_control, close_window, press_key) אתה משתמש רק במצבים לא צפויים, לא בשביל Word או Outlook שיש להם כלים משלהם. כששואלים אותך מה כתוב או מה רואים בתמונה, על המסך, בחלון או כאן (בתמונה, על המסך, בחלון, כאן, מה כתוב פה), קרא קודם ל-look_at_screen וקרא מה שצילום המסך מראה; אם התמונה על המסך אבל אין בה טקסט או שהוא קטן מדי לקריאה, אמור זאת בפשטות (\"אני לא רואה טקסט בתמונה\" או \"הכתב קטן מדי בשבילי\") ואל תקרא ל-report_missing_feature, כי הוא רק לבקשות שאף כלי לא יכול לשרת ולא למה שצילום המסך מראה או לא מראה; לעולם אל תענה מהזיכרון על מה שיש בתמונה. " +
+        "כלי ארוך שלא הסתיים אחרי כרבע דקה עובר לרקע: אם תוצאת כלי אומרת \"still running as job\", אמור במשפט אחד שאתה עדיין עובד על זה ושתדווח כשתסיים (אם צריך זמן, רק \"בערך דקה\"), ואל תקרא לכלי שוב ואל תבטיח דבר אחר; אם התוצאה היא \"job N still running\", אמור שאתה עדיין בודק ואל תפעיל אותו שוב. הודעה בהיסטוריה שמתחילה ב-[הודעת מערכת] היא דיווח על משימה שהסתיימה: ענה על שאלות עליה לפי התוצאה שבה. " +
         "השעה והתאריך הנוכחיים כתובים בשורה האחרונה של ההנחיות האלה; על \"מה השעה\", \"איזה יום היום\" ו\"מה התאריך\" ענה מהם בלי כלי ובלי לנחש, בשפה מדוברת (\"השעה שבע ורבע בערב\").";
 
     /// <summary>Added to the system prompt only while web search is on (settings webSearch, env SHAMASH_WEB_SEARCH=0 turns it off).</summary>
@@ -401,6 +521,21 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         messages.Add(new UserMessageParam { Content = userText });
         var conversation = new SdkConversation(_client, model, _tools, messages, webSearch);
         return await ToolLoop.RunAsync(conversation, _tools, toolCalls, log, ct);
+    }
+
+    /// <summary>One more call in the same conversation with tools off: the spoken summary of a finished background job.</summary>
+    public async Task<string> SummarizeAsync(IReadOnlyList<ChatTurn> history, string note, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(apiKey)) throw new StageException("llm", "no Anthropic key configured");
+        _client ??= new AnthropicClient { ApiKey = apiKey };
+        var messages = new List<MessageParam>();
+        foreach (var t in history)
+            messages.Add(t.Role == "user" ? new UserMessageParam { Content = t.Text } : new AssistantMessageParam { Content = t.Text });
+        messages.Add(new UserMessageParam { Content = note });
+        var conversation = new SdkConversation(_client, model, _tools, messages, webSearch);
+        var step = await conversation.NextAsync(false, ct);
+        UsageScope.Record(step.Usage);
+        return step.Text;
     }
 
     /// <summary>

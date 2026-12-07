@@ -45,6 +45,9 @@ public sealed record ShamashSettings(
     /// <summary>Anthropic server-side web search for fact questions, default on. Env SHAMASH_WEB_SEARCH=0 turns it off, config key webSearch.</summary>
     public bool WebSearch { get; init; } = true;
 
+    /// <summary>A promotable tool still running after this many seconds becomes a background job. Env SHAMASH_JOB_PROMOTE_SECONDS, config key jobPromoteSeconds, default 15 (tests use a small value).</summary>
+    public int JobPromoteSeconds { get; init; } = JobManager.DefaultPromoteSeconds;
+
     /// <summary>Test aid: allow a conversation hello to carry "text" instead of audio. Default false.</summary>
     public bool AllowTextTurns { get; init; }
 
@@ -109,6 +112,7 @@ public sealed record ShamashSettings(
             HomeHeartbeatMinutes = int.TryParse(Pick("SHAMASH_HOME_HEARTBEAT_MINUTES", "homeHeartbeatMinutes"), out var hb) && hb > 0 ? hb : 5,
             LinkToken = Pick("SHAMASH_LINK_TOKEN", "linkToken"),
             WebSearch = PickBool(getEnv("SHAMASH_WEB_SEARCH"), file, "webSearch", true),
+            JobPromoteSeconds = int.TryParse(Pick("SHAMASH_JOB_PROMOTE_SECONDS", "jobPromoteSeconds"), out var jp) && jp > 0 ? jp : JobManager.DefaultPromoteSeconds,
             AllowTextTurns = PickBool(getEnv("SHAMASH_ALLOW_TEXT_TURNS"), file, "allowTextTurns"),
         };
         doc?.Dispose();

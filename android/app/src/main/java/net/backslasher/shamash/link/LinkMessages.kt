@@ -18,6 +18,16 @@ sealed interface LinkMessage {
     data object AudioEnd : LinkMessage
     data object Done : LinkMessage
     data class Error(val stage: String, val message: String) : LinkMessage
+    /**
+     * A finished background job, spoken on the idle phone (listen socket only). [audio] is raw 16-bit mono PCM at
+     * [sampleRate], null when the PC sent text only.
+     */
+    class Notify(val id: Int, val jobId: Int, val text: String, val sampleRate: Int, val audio: ByteArray?) : LinkMessage {
+        override fun equals(other: Any?) = other is Notify && other.id == id && other.jobId == jobId && other.text == text &&
+            other.sampleRate == sampleRate && (other.audio?.contentEquals(audio ?: ByteArray(0)) ?: (audio == null))
+        override fun hashCode() = id
+        override fun toString() = "Notify(id=$id, jobId=$jobId, text=$text, audio=${audio?.size ?: 0} bytes)"
+    }
     /** Unknown type or unparseable text: ignored by the phone. */
     data object Unknown : LinkMessage
 }
@@ -32,6 +42,15 @@ object LinkMessages {
             "audio_start" -> LinkMessage.AudioStart(o["sampleRate"]?.jsonPrimitive?.int ?: 16_000)
             "audio_end" -> LinkMessage.AudioEnd
             "done" -> LinkMessage.Done
+            "notify" -> {
+                val id = o["id"]?.jsonPrimitive?.int
+                val text = str("text").orEmpty()
+                if (id == null || text.isBlank()) LinkMessage.Unknown
+                else LinkMessage.Notify(
+                    id, o["jobId"]?.jsonPrimitive?.int ?: 0, text, o["sampleRate"]?.jsonPrimitive?.int ?: 16_000,
+                    str("audio")?.takeIf { it.isNotEmpty() }?.let { java.util.Base64.getDecoder().decode(it) },
+                )
+            }
             "error" -> LinkMessage.Error(str("stage") ?: "internal", str("message").orEmpty())
             else -> LinkMessage.Unknown
         }
@@ -52,6 +71,19 @@ object LinkMessages {
                 put("charging", battery.charging)
             })
         }
+    }.toString()
+
+    /** First message of the long-lived listen socket (docs/link-protocol.md, "Notify"). */
+    fun listenHello(device: String, token: String?): String = buildJsonObject {
+        put("type", "hello")
+        if (token != null) put("token", token)
+        put("mode", "listen")
+        put("device", device)
+    }.toString()
+
+    fun notifyAck(id: Int): String = buildJsonObject {
+        put("type", "notify_ack")
+        put("id", id)
     }.toString()
 
     const val END = """{"type":"end"}"""

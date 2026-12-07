@@ -135,6 +135,12 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, int port, string ou
                             }
                             authed = true;
                         }
+                        if (type == "hello" && root!.RootElement.TryGetProperty("mode", out var lm) && lm.ValueKind == JsonValueKind.String && lm.GetString() == "listen")
+                        {
+                            _log.LogInformation("link: listen hello from {Peer}", peer);
+                            await HandleListenAsync(ws, peer, buf, loopCts.Token);
+                            return;
+                        }
                         if (type == "hello")
                         {
                             if (root!.RootElement.TryGetProperty("sampleRate", out var sr) && sr.TryGetInt32(out var v) && v > 0) rate = v;
@@ -263,6 +269,47 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, int port, string ou
             sw.Elapsed.TotalSeconds.ToString("F2", CultureInfo.InvariantCulture), stats.Gaps, jit);
     }
 
+    /// <summary>
+    /// Listen mode (docs/link-protocol.md, "Notify"): a long-lived socket the phone keeps while it is idle. The PC pushes
+    /// every pending notify on it and the phone answers {"type":"notify_ack","id":N}. Ends when the phone closes it.
+    /// </summary>
+    private async Task HandleListenAsync(WebSocket ws, string peer, byte[] buf, CancellationToken ct)
+    {
+        var hub = _pipeline.Value.Notifications;
+        using var sub = hub.Subscribe(new SerializedSender(new WebSocketSender(ws)));
+        try
+        {
+            while (ws.State == WebSocketState.Open)
+            {
+                var msg = new MemoryStream();
+                ValueWebSocketReceiveResult r;
+                do
+                {
+                    r = await ws.ReceiveAsync(buf.AsMemory(), ct);
+                    if (r.MessageType == WebSocketMessageType.Close) goto closed;
+                    msg.Write(buf, 0, r.Count);
+                    if (msg.Length > MaxMessageBytes) goto closed;
+                } while (!r.EndOfMessage);
+                if (r.MessageType != WebSocketMessageType.Text) continue;
+                if (!TryParseJson(msg.GetBuffer().AsSpan(0, (int)msg.Length), out var type, out var root)) continue;
+                using (root)
+                {
+                    if (type == "notify_ack" && root!.RootElement.TryGetProperty("id", out var idp) && idp.TryGetInt32(out var id))
+                        hub.Ack(id);
+                }
+            }
+        }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException) { }
+        closed:
+        try
+        {
+            if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+        }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException) { }
+        _log.LogInformation("link: listen peer={Peer} closed", peer);
+    }
+
     private static async Task RejectAsync(WebSocket ws)
     {
         try
@@ -302,6 +349,7 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, int port, string ou
         else
         {
             pipe.ResetHistory();
+            pipe.Notifications.Clear();
             reply = """{"type":"reset_ok"}""";
             _log.LogInformation("link: reset from {Peer}: history cleared", peer);
         }

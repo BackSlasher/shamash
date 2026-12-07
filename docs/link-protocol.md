@@ -1,6 +1,6 @@
 # Phone-to-PC link protocol (v2: `wss://` with a pinned certificate and a shared token, LAN only)
 
-One WebSocket connection per conversation turn, opened by the phone to `wss://<pc>:8777/`.
+One WebSocket connection per conversation turn, opened by the phone to `wss://<pc>:8777/`. Besides those, an idle phone keeps one long-lived `listen` socket to the same URL, on which the PC pushes `notify` (see "Notify: finished background jobs").
 
 ## Transport and authentication (v2)
 
@@ -29,6 +29,7 @@ types are ignored by both sides. The PC is the only side that talks to ElevenLab
 | binary | 4-byte big-endian uint32 `seq`, 8-byte big-endian int64 phone send time (ms since epoch), then raw 16-bit mono little-endian PCM at `sampleRate` (3200 bytes = 100 ms) | while the phone is listening |
 | `end` | – | the user stopped talking (tap again or max duration); no more audio follows |
 | `cancel` | – | the user tapped while the PC was thinking or speaking; the PC stops the pipeline and sends nothing more, then closes |
+| `notify_ack` | `id` (the notify's id) | listen socket only: the phone played (or dismissed) that notify; the PC forgets it |
 
 Battery report: the conversation `hello` carries `"battery": {"level": 0-100, "charging": true|false}` when the phone knows it (`charging` is true while any power source is plugged, `level` is the battery percent). The phone sends no other periodic status message, so the PC learns the battery state once per turn (each turn opens a new socket and sends a new `hello`). The PC ignores a missing or malformed `battery`; it logs `phone: battery 71%, not charging` only when level or charging changed since the last report, shows it in the Status window and passes it on in the home heartbeat (`phone.batteryLevel`, `phone.charging`).
 
@@ -49,7 +50,7 @@ uses, runs it with a 25 s timeout (no model, STT or TTS) and answers with one te
 sends it (exit 0 result, 2 error, 3 unknown tool).
 
 Test aid, history reset: a text message `{"type":"reset"}` (no `hello` needed), accepted ONLY when `allowTextTurns` is
-true. The PC clears the conversation history the pipeline keeps, answers `{"type":"reset_ok"}` and closes. With
+true. The PC clears the conversation history the pipeline keeps (and every pending notify), answers `{"type":"reset_ok"}` and closes. With
 `allowTextTurns` off nothing is cleared and the PC answers `{"type":"reset_error","error":"..."}` and closes. One log
 line per call. `tools/pclink/client.py --reset` (or `client.sh <url> --reset`) sends it (exit 0 `reset_ok`, 2 error).
 
@@ -78,6 +79,28 @@ Keep-alive: while a turn is between `transcript` and `reply`, and a tool call or
 
 The PC never sends `ack` in conversation mode. A `cancel` from the phone may cross any of the above;
 the PC stops at the next opportunity and closes without `done`.
+
+## Notify: finished background jobs
+
+A tool that is still running 15 s after it started (`SHAMASH_JOB_PROMOTE_SECONDS`, config key `jobPromoteSeconds`, default 15) is promoted to a **background job**, provided it is one of the long-capable tools (`find_duplicates`, `apply_plan`, `undo_plan`, `translate_document`, `wait_for_test`). The tool call then returns to the model `still running as job N; tell him you will report back`, the model says in Hebrew that it is still working, and the turn ends normally: `reply`, audio, `done`, nothing special on the wire (the turn record shows the call with result `promoted to job N`). The same tool with the same arguments asked again while that job runs starts nothing: the model gets `job N still running`.
+
+When the job finishes the PC waits until no turn is running, appends to the shared history a user-role note (`[הודעת מערכת, לא מהמשתמש] המשימה ברקע מספר N (<tool>) הסתיימה אחרי S שניות. תוצאת הכלי: ...`) and the assistant's spoken summary (one more model call, tools off, same conversation, so "מה מצאת?" works), synthesises the summary like a reply, and queues a notify.
+
+The phone gets notifies on a **listen socket**: it opens `wss://<pc>:8777/` and sends `{"type":"hello","token":"<link token>","mode":"listen","device":"<model>"}` as its first message (same authentication as any socket) and keeps the socket open while the app runs, reconnecting when it drops (5 s, then 15, 30, 60 s while the PC is unreachable). The PC sends nothing on it except notifies, and ignores everything except `notify_ack`. Pings every 30 s (both sides) detect a dead peer.
+
+PC to phone, on the listen socket:
+
+```json
+{"type":"notify","id":7,"jobId":2,"text":"סיימתי: מצאתי 12 כפילויות, התוכנית פתוחה על המסך","sampleRate":16000,"audio":"<base64 of raw 16-bit mono little-endian PCM>"}
+```
+
+`id` is unique per PC process (1, 2, ...); `jobId` is the job number the model was told; `text` is the spoken summary (also shown on the green reply screen); `audio` and `sampleRate` are absent when synthesis failed or was skipped (a `noTts` text turn skips it too), and the phone then only shows the text. Phone to PC, once the notify has been played, or dismissed by a tap, or could not be played: `{"type":"notify_ack","id":7}`.
+
+Delivery rules:
+
+- The phone speaks a notify only when the screen is idle: never while recording (`LISTENING`), waiting (`WORKING`), speaking a reply or showing an error. It queues them (in order) and plays the next one as soon as the screen is idle again. A tap while a notify is spoken silences it, acks it, and leaves its text on the idle screen.
+- The PC keeps a notify until it is acked. Every listener (every new listen socket) gets all pending notifies at connect and each new one as it is queued; a socket that fails mid-send keeps the notify pending for the next connection. A phone that sees an `id` it already acked acks it again and does not replay it (lost ack). Up to 20 pending notifies are kept, the oldest dropped; they live in memory only (a PC restart loses them, as it loses the jobs).
+- A job that finishes while no phone is connected, or while the phone is busy, therefore costs nothing: the notify waits.
 
 ## Timing expectations
 

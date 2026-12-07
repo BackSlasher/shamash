@@ -35,6 +35,8 @@ import net.backslasher.shamash.home.WifiName
 import net.backslasher.shamash.kiosk.AdbKeeper
 import net.backslasher.shamash.kiosk.KioskPolicy
 import net.backslasher.shamash.link.LinkMode
+import net.backslasher.shamash.link.NotifyChannel
+import net.backslasher.shamash.link.SinkNotifyPlayer
 import net.backslasher.shamash.core.ShamashState
 import net.backslasher.shamash.update.ApkInspector
 import net.backslasher.shamash.update.ReleaseFeed
@@ -107,6 +109,21 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
     init {
         Log.i("Shamash", "link: mode=${mode()::class.java.simpleName}")
     }
+
+    /** The idle socket on which the PC pushes finished background jobs; null in a standalone build. */
+    private val notifyChannel: NotifyChannel? = if (link == null) null else NotifyChannel(
+        scope = viewModelScope,
+        endpoint = {
+            when (val m = mode()) {
+                is LinkMode.Override -> m.endpoint
+                is LinkMode.Paired -> m.endpoint
+                else -> null
+            }
+        },
+        client = OkHttpClient(),
+        // OkHttp thread -> main thread, where the controller lives.
+        onNotify = { n -> viewModelScope.launch { controller.onNotify(n) } },
+    )
 
     // ---- maintenance menu actions; results show inline through [notice] ----
 
@@ -192,6 +209,8 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
         store = FileSessionStore(File(app.getExternalFilesDir(null) ?: app.filesDir, "recordings")),
         cues = AndroidCues(app),
         replyProvider = link,
+        notifyPlayer = if (link != null) SinkNotifyPlayer() else null,
+        notifyAck = { id -> notifyChannel?.ack(id) },
         speaker = if (config.useFakeTranscriber) {
             FakeSpeaker()
         } else {
@@ -233,6 +252,7 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
     init {
         updateManager.start()
         sync.start()
+        notifyChannel?.start()
     }
 
     /** The maintenance menu's "Update now" (device owner only). */
@@ -244,6 +264,7 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        notifyChannel?.stop()
         warning.stop()
     }
 }

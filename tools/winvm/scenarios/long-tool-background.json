@@ -1,0 +1,24 @@
+{
+  "name": "long-tool-background",
+  "setup": [],
+  "turns": [
+    {
+      "say": "תחכה בבקשה 40 שניות",
+      "expect_tools": [
+        "wait_for_test"
+      ],
+      "only_tools": [
+        "wait_for_test"
+      ],
+      "expect_result_prefix": {
+        "wait_for_test": "promoted to job"
+      },
+      "max_total_ms": 35000,
+      "expect_notify": {
+        "within_s": 90
+      }
+    }
+  ],
+  "expect_state": [],
+  "teardown": []
+}

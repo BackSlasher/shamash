@@ -351,6 +351,8 @@ How it works on the phone:
 - Background sync: the PC record is refreshed at app start, every 10 minutes and after a link failure (the cached one is replaced only on success); a phone heartbeat (version, uptime, battery, last error) goes out every 5 minutes. Failures are logged and kept as "last home error" in the Status page; the grandfather never sees them.
 - An unpaired phone shows a large Hebrew notice "הטלפון לא מחובר למחשב" and the button does nothing. (A `-Pstandalone=true` build falls back to the old ElevenLabs-on-phone mode while unpaired.)
 
+**Background jobs.** A long folder tool (the PC promotes any promotable tool still running after 15 s) does not keep him in front of the yellow pulse: the PC answers "אני עדיין עובד על זה, אדווח כשאסיים" like any reply and the screen returns to idle. When the job ends the PC pushes a `notify` (text plus audio) on a long-lived `listen` socket the phone keeps open (`link/NotifyChannel.kt`, started with the app, reconnecting after drops). `SessionController.onNotify` speaks it on the green reply screen only when the screen is IDLE; while listening, working, speaking or showing an error it queues the notify and plays it once the screen is idle (in order), then acks it (`notify_ack`) so the PC can forget it. A tap while it speaks silences it and acks it; its text stays on screen. A PC notify that arrives while the phone is off the network waits on the PC and is delivered when the socket reconnects. Details: `docs/link-protocol.md`, "Notify".
+
 **Pairing (owner):**
 
 1. On the PC: tray icon, "Pair phone...". The window shows a QR code and, under it, the code as text.

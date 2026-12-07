@@ -17,6 +17,8 @@ import net.backslasher.shamash.audio.AudioCapture
 import net.backslasher.shamash.audio.Cues
 import net.backslasher.shamash.config.ShamashConfig
 import net.backslasher.shamash.config.TriggerMode
+import net.backslasher.shamash.link.LinkMessage
+import net.backslasher.shamash.link.NotifyPlayer
 import net.backslasher.shamash.link.ReplyProvider
 import net.backslasher.shamash.storage.FileSessionStore
 import net.backslasher.shamash.storage.SessionRecord
@@ -65,6 +67,8 @@ class SessionControllerTest {
         val transcriber: FakeTranscriber = FakeTranscriber(),
         val speaker: Speaker = FakeSpeaker(),
         val replyProvider: ReplyProvider? = null,
+        val notifyPlayer: NotifyPlayer? = null,
+        val acks: MutableList<Int>? = null,
     ) {
         val capture = FakeCapture()
         val cues = FakeCues()
@@ -77,6 +81,8 @@ class SessionControllerTest {
             cues = cues,
             speaker = speaker,
             replyProvider = replyProvider,
+            notifyPlayer = notifyPlayer,
+            notifyAck = { acks?.add(it) },
             clock = object : Clock {
                 override fun elapsedMs() = scope.testScheduler.currentTime
                 override fun wallMs() = 1_700_000_000_000L + scope.testScheduler.currentTime
@@ -93,7 +99,9 @@ class SessionControllerTest {
         transcriber: FakeTranscriber = FakeTranscriber(),
         speaker: Speaker = FakeSpeaker(),
         replyProvider: ReplyProvider? = null,
-    ) = Env(this, File(tmp.root, "recordings"), config, transcriber, speaker, replyProvider)
+        notifyPlayer: NotifyPlayer? = null,
+        acks: MutableList<Int>? = null,
+    ) = Env(this, File(tmp.root, "recordings"), config, transcriber, speaker, replyProvider, notifyPlayer, acks)
 
     private class FakeReplyProvider(
         val replyText: String = "היי, מה נשמע",
@@ -594,5 +602,159 @@ class SessionControllerTest {
         })
         e.controller.speak("שלום"); runCurrent()
         assertEquals(ShamashState.ERROR, e.state)
+    }
+
+    // ---- background-job notifies ----
+
+    private class FakePlayer(val playMs: Long = 3_000) : NotifyPlayer {
+        val played = mutableListOf<Int>() // audio sizes, in order
+        var cancelled = false
+        override suspend fun play(audio: ByteArray?, sampleRate: Int) {
+            played += audio?.size ?: -1
+            try { delay(playMs) } catch (c: kotlinx.coroutines.CancellationException) { cancelled = true; throw c }
+        }
+    }
+
+    private fun notify(id: Int, text: String = "סיימתי: מצאתי 12 כפילויות") = LinkMessage.Notify(id, 1, text, 16_000, ByteArray(640))
+
+    @Test
+    fun notifyWhenIdleIsSpokenOnTheReplyScreenThenAckedAndIdle() = runTest {
+        val e = env(notifyPlayer = FakePlayer(), acks = mutableListOf())
+        e.controller.onNotify(notify(5)); runCurrent()
+        assertEquals(ShamashState.SPEAKING, e.state)
+        assertEquals("סיימתי: מצאתי 12 כפילויות", e.controller.model.value.reply)
+        assertTrue(e.acks!!.isEmpty()) // not acked before it has been played
+        advanceTimeBy(3_500); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertEquals("סיימתי: מצאתי 12 כפילויות", e.controller.model.value.reply) // text stays
+        assertEquals(listOf(5), e.acks)
+    }
+
+    @Test
+    fun notifyWhileListeningIsQueuedAndPlayedAfterTheTurnEnds() = runTest {
+        val e = env(replyProvider = FakeReplyProvider(), notifyPlayer = FakePlayer(), acks = mutableListOf())
+        e.controller.onTap(); advanceTimeBy(1_000); runCurrent()
+        assertEquals(ShamashState.LISTENING, e.state)
+        e.controller.onNotify(notify(1)); runCurrent()
+        assertEquals(ShamashState.LISTENING, e.state)
+        assertEquals(1, e.controller.pendingNotifies)
+        assertTrue(e.acks!!.isEmpty())
+        e.controller.onTap(); runCurrent() // stop recording: WORKING, still not spoken
+        advanceTimeBy(1_500); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        assertEquals(1, e.controller.pendingNotifies)
+        advanceTimeBy(30_000); runCurrent() // the turn's reply is spoken, then the notify
+        assertEquals(listOf(1), e.acks)
+        assertEquals(ShamashState.IDLE, e.state)
+        assertEquals("סיימתי: מצאתי 12 כפילויות", e.controller.model.value.reply)
+        assertEquals(0, e.controller.pendingNotifies)
+    }
+
+    @Test
+    fun notifyWhileWorkingWaitsForTheReplyAndItsSpeech() = runTest {
+        val player = FakePlayer()
+        val e = env(replyProvider = FakeReplyProvider(replyDelayMs = 5_000, audioDelayMs = 2_000), notifyPlayer = player, acks = mutableListOf())
+        e.controller.startTextTurn("שלום"); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        e.controller.onNotify(notify(2)); runCurrent()
+        assertEquals(ShamashState.WORKING, e.state)
+        assertTrue(player.played.isEmpty())
+        advanceTimeBy(5_500); runCurrent() // reply text arrived, audio about to start
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(ShamashState.SPEAKING, e.state)
+        assertEquals("היי, מה נשמע", e.controller.model.value.reply) // still the turn's reply, not the notify
+        assertTrue(player.played.isEmpty())
+        advanceTimeBy(1_500); runCurrent() // reply finished -> idle -> notify starts
+        assertEquals(ShamashState.SPEAKING, e.state)
+        assertEquals("סיימתי: מצאתי 12 כפילויות", e.controller.model.value.reply)
+        assertEquals(1, player.played.size)
+        advanceTimeBy(3_500); runCurrent()
+        assertEquals(listOf(2), e.acks)
+        assertEquals(ShamashState.IDLE, e.state)
+    }
+
+    @Test
+    fun notifyWhileAnErrorIsShownWaitsUntilTheScreenIsIdle() = runTest {
+        val e = env(transcriber = FakeTranscriber(failOpen = true), notifyPlayer = FakePlayer(), acks = mutableListOf())
+        e.controller.onTap(); advanceTimeBy(1_000); runCurrent()
+        assertEquals(ShamashState.ERROR, e.state)
+        e.controller.onNotify(notify(3)); runCurrent()
+        assertEquals(ShamashState.ERROR, e.state)
+        assertTrue(e.acks!!.isEmpty())
+        e.controller.onTap(); runCurrent() // clears the error
+        assertEquals(ShamashState.SPEAKING, e.state)
+        advanceTimeBy(3_500); runCurrent()
+        assertEquals(listOf(3), e.acks)
+    }
+
+    @Test
+    fun severalNotifiesArePlayedInOrderOneAfterTheOther() = runTest {
+        val player = FakePlayer(playMs = 1_000)
+        val e = env(notifyPlayer = player, acks = mutableListOf())
+        e.controller.onNotify(notify(1, "ראשון")); e.controller.onNotify(notify(2, "שני")); runCurrent()
+        assertEquals("ראשון", e.controller.model.value.reply)
+        assertEquals(1, e.controller.pendingNotifies)
+        advanceTimeBy(1_100); runCurrent()
+        assertEquals("שני", e.controller.model.value.reply)
+        assertEquals(ShamashState.SPEAKING, e.state)
+        advanceTimeBy(1_100); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertEquals(listOf(1, 2), e.acks)
+    }
+
+    @Test
+    fun aTapWhileANotifyIsSpokenSilencesItAndAcksIt() = runTest {
+        val player = FakePlayer(playMs = 60_000)
+        val e = env(notifyPlayer = player, acks = mutableListOf())
+        e.controller.onNotify(notify(4)); runCurrent()
+        assertEquals(ShamashState.SPEAKING, e.state)
+        e.controller.onTap(); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertTrue(player.cancelled)
+        assertEquals(listOf(4), e.acks)
+        assertEquals("סיימתי: מצאתי 12 כפילויות", e.controller.model.value.reply)
+        advanceTimeBy(70_000); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertEquals(listOf(4), e.acks) // acked once
+    }
+
+    @Test
+    fun aResendOfAnAlreadyAckedNotifyIsAckedAgainButNotPlayed() = runTest {
+        val player = FakePlayer(playMs = 1_000)
+        val e = env(notifyPlayer = player, acks = mutableListOf())
+        e.controller.onNotify(notify(9)); runCurrent(); advanceTimeBy(1_500); runCurrent()
+        assertEquals(listOf(9), e.acks)
+        e.controller.onNotify(notify(9)); runCurrent()
+        assertEquals(listOf(9, 9), e.acks)
+        assertEquals(1, player.played.size)
+        assertEquals(ShamashState.IDLE, e.state)
+    }
+
+    @Test
+    fun theSameNotifyArrivingTwiceWhileQueuedIsKeptOnce() = runTest {
+        val player = FakePlayer(playMs = 1_000)
+        val e = env(notifyPlayer = player, acks = mutableListOf())
+        e.controller.onTap(); runCurrent() // WORKING while the stream opens
+        e.controller.onNotify(notify(7)); e.controller.onNotify(notify(7)); runCurrent()
+        assertEquals(1, e.controller.pendingNotifies)
+    }
+
+    @Test
+    fun anAudioFailureStillAcksAndReturnsToIdle() = runTest {
+        val player = object : NotifyPlayer {
+            override suspend fun play(audio: ByteArray?, sampleRate: Int) { throw java.io.IOException("no audio device") }
+        }
+        val e = env(notifyPlayer = player, acks = mutableListOf())
+        e.controller.onNotify(notify(6)); runCurrent()
+        assertEquals(ShamashState.IDLE, e.state)
+        assertEquals(listOf(6), e.acks)
+    }
+
+    @Test
+    fun notifyWithoutAPlayerIsShownAndAcked() = runTest {
+        val e = env(acks = mutableListOf())
+        e.controller.onNotify(notify(8)); runCurrent()
+        assertEquals(listOf(8), e.acks)
+        assertEquals(ShamashState.IDLE, e.state)
     }
 }
