@@ -119,6 +119,21 @@ public class WebSearchTests
         Assert.Contains("השעה והתאריך הנוכחיים", ClaudeReplyModel.SystemPrompt);
     }
 
+    [Fact]
+    public void Prompt_GeneralQuestionsAndProvenance()
+    {
+        // always in the prompt (also with web search off): welcome, spoken shape, "from memory" qualifier
+        Assert.Contains(ClaudeReplyModel.GeneralQuestionsRule, ClaudeReplyModel.SystemPrompt);
+        Assert.Contains("לא סטייה מהמסמכים והמייל", ClaudeReplyModel.SystemPrompt);
+        Assert.Contains("רוצה שאפרט", ClaudeReplyModel.SystemPrompt);
+        Assert.Contains("מהזיכרון", ClaudeReplyModel.SystemPrompt);
+        Assert.Contains("לא על המסמכים, המייל", ClaudeReplyModel.SystemPrompt);
+        // with web search: "I checked in <source>", not a URL, and the unsettled-search case
+        Assert.Contains("בדקתי ב", ClaudeReplyModel.WebSearchRule);
+        Assert.Contains("החיפוש לא הכריע", ClaudeReplyModel.WebSearchRule);
+        Assert.Contains("לעולם אל תחפש באינטרנט על המסמכים", ClaudeReplyModel.WebSearchRule);
+    }
+
     private sealed class PauseScript(params ModelStep[] steps) : IToolConversation
     {
         public int Calls, Echoed;

@@ -366,6 +366,17 @@ Seed data for the VM: none.
 Done when: a VM scenario asking a recent-fact question shows one search in the record and "בדקתי" in the reply; a question about the open document shows no search; unit tests cover parsing of server-tool blocks.
 Note 2026-12-07: `pause_turn` is handled: the tool loop appends the paused assistant content and repeats the request, up to 3 continuations per model call, each counted in the usage calls (unit tested; not seen from the real API yet).
 
+
+### General questions and answer provenance             status: built (2026-12-07: `GeneralQuestionsRule` in the system prompt, `WebSearchRule` extended; unit tests; scenario `fact-from-memory` written, not yet run on the VM)
+Ask (Hebrew, as he would say it): "מה מקור המילה אפיגרפיה?", "מה זאת מערת אלטמירה?", "ומי צייר את הציורים האלה?", "כמה טביעות חותם למלך ידועות?"
+What should happen: questions about the world (history, language, science, places, people, words) are a normal use next to documents and mail. The answer is built to be followed by ear: the core first and short, one or two sentences of detail, then an offer to go deeper ("רוצה שאפרט?") instead of a long lecture; a follow-up question continues the same topic; numbers and names are said clearly, no lists heavy with digits. Every answer to a fact question opens with one short phrase saying where it comes from, so he hears it first: from what the model knows, "מהזיכרון הכללי שלי:" or "לפי מה שאני זוכר:"; from a web search, "בדקתי ב" and the site or work named in words (ויקיפדיה, אתר האוניברסיטה העברית, Britannica), never a URL; if it searched and found nothing solid, it says the search did not settle it and gives its best recollection marked as such. The phrase is only for fact questions, never for his documents, mail or the assistant's own actions; documents and mail are still never searched on the web.
+Touches: `pc/Shamash.Pc.Core/Conversation.cs` (`GeneralQuestionsRule`, `WebSearchRule`).
+Must never: read a URL aloud; add the provenance phrase to an answer about his documents, mail or an action; give a long lecture without offering first; search the web about his documents or mail.
+Spoken result: "מהזיכרון הכללי שלי: מערת אלטמירה בספרד, עם ציורי קיר בני כמעט שלושים אלף שנה. רוצה שאפרט?"
+Confirmation needed: none.
+Seed data for the VM: none.
+Done when: scenario `fact-from-memory` shows a provenance phrase in the reply of a general question with no document tool called; unit tests check the prompt carries both rules.
+
 ### Phone: say "nothing heard"                           status: built (0.1.36: ErrorKind.NOTHING_HEARD "לא שמעתי, נסה שוב" shown 3 s and a bundled clip `nothing_heard.mp3` played on an empty transcript, double taps included; PC turn record carries `audioMs`; unit-tested both sides, emulator smoke only, real-phone check pending)
 Ask: none; app behaviour. He presses, nothing is transcribed (a double tap, a hold, or too quiet), and the phone silently returns to the idle button.
 What should happen: when the transcript comes back empty the phone shows and says "לא שמעתי, נסה שוב" (grey, like an error, 3 s), then idle. The PC adds the recording length (ms of audio received) to the turn record so an empty turn can be told apart on the server: 400 ms = a double tap, 6 s of silence = a mic or volume problem. Ask him how he presses; if he holds while speaking, `ShamashConfig.triggerMode = HOLD` is the fix.

@@ -104,8 +104,12 @@ def check_turn(turn: dict, data: dict, wall_ms: int) -> list[str]:
         if not any(g.startswith(prefix) for g in got):
             errs.append(f"{tool}: expected result prefix {prefix!r}, got {got}")
     for text in turn.get("expect_reply_contains", []):
-        if text not in (data.get("reply") or ""):
-            errs.append(f"expected the reply to contain {text!r}, got {(data.get('reply') or '')[:120]!r}")
+        reply = data.get("reply") or ""
+        # a list entry means "any of these substrings"
+        options = text if isinstance(text, list) else [text]
+        if not any(o in reply for o in options):
+            want = f"one of {options!r}" if isinstance(text, list) else repr(text)
+            errs.append(f"expected the reply to contain {want}, got {reply[:120]!r}")
     limit = turn.get("max_total_ms")
     if limit is not None:
         total = (data.get("timingsMs") or {}).get("total") or wall_ms

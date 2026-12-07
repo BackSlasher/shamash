@@ -74,6 +74,7 @@ One JSON file per scenario in this folder, run in file-name order:
 - `expect_working: true`: at least one `working` keep-alive message must have reached the client during the turn (the client prints
   them on stderr as `working tool <name> <ms>ms`; `check.py` counts those lines). `working` messages are otherwise never a failure.
 - `expect_reply_contains`: every listed text must occur in the turn's `reply` (use sparingly: wording is otherwise not asserted).
+  An entry that is itself a list (`["מהזיכרון", "בדקתי"]`) is satisfied when any one of its substrings occurs.
 - `max_total_ms`: bound on `timingsMs.total` of the turn.
 - A turn that reports an `error` in its JSON fails the scenario.
 - Turns of a scenario run in one conversation; the history is reset between scenarios (see above), so a scenario's first turn
@@ -106,6 +107,7 @@ One JSON file per scenario in this folder, run in file-name order:
 | `word-view` | the editing seed opened by `word-edit.ps1 -View web50` (Web Layout at 50%): "what is open" -> `describe_active_document`; "the document looks strange, put Word back to normal" -> `word_view` with a result starting `view: Print Layout; zoom: 100% (was Web Layout, 50%)`, no editing tool; close without saving; no Word left and the file on disk equals the seed. Read Mode is covered by the direct cases W1 to W5 of `word-edit-cases.md` |
 | `word-protected-view` | a copy of the editing seed named `מכתב מבחוץ.docx` gets `Zone.Identifier` ZoneId=3 and is opened with `word-edit.ps1 -Protected` (`ProtectedViewWindows.Open`, the yellow bar): "how many words" -> `read_active_document` or `describe_active_document`; "read me the document" -> `read_active_document` (`protected view: `); "add a footnote" -> no editing tool and no `word_enable_editing` (the model asks "לאפשר עריכה?"); "yes, enable editing" -> `word_enable_editing` (`editing enabled; protected view: off`); "what is open" -> `describe_active_document` (`document: `); close without saving; no Word left, the `Zone.Identifier` stream is intact and the file equals the seed |
 | `web-search-fact` | "what was published in the last month about king's seal impressions?" -> `web_search` in the record and the reply contains `בדקתי`; no document tool, no `report_missing_feature`. Needs web search on (default; not `SHAMASH_WEB_SEARCH=0`). Not yet run on the VM |
+| `fact-from-memory` | "what is the Altamira cave and what is it known for?" (a question the model answers without searching) -> the reply carries a provenance phrase: `מהזיכרון`, `לפי מה שאני זוכר` or `בדקתי` (it may search anyway); no document tool, no `report_missing_feature`. Not yet run on the VM |
 | `web-search-not-for-documents` | the editing seed open in Word: "how many words are in the open document" -> `describe_active_document` or `read_active_document`, never `web_search`; close without saving; no Word left. Not yet run on the VM |
 
 ## Opening a window on the interactive desktop
