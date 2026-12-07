@@ -46,6 +46,11 @@ if [ "$#" -ge 1 ] && [[ "$1" == "--tool" ]]; then
   exec "${run[@]}" -v "$here/client.py:/app/client.py:ro,Z" localhost/shamash-pclink \
     python -u /app/client.py "$url" ${tlsargs[@]+"${tlsargs[@]}"} --tool "$2" "$3"
 fi
+if [ "$#" -ge 1 ] && [[ "$1" == "--listen" ]]; then
+  # The idle phone's role: wait for one `notify` and ack it (check.py expect_notify). Optional seconds.
+  exec "${run[@]}" -v "$here/client.py:/app/client.py:ro,Z" localhost/shamash-pclink \
+    python -u /app/client.py "$url" ${tlsargs[@]+"${tlsargs[@]}"} --listen ${2:+"$2"}
+fi
 if [ "$#" -ge 1 ] && [[ "$1" == "--reset" ]]; then
   exec "${run[@]}" -v "$here/client.py:/app/client.py:ro,Z" localhost/shamash-pclink \
     python -u /app/client.py "$url" ${tlsargs[@]+"${tlsargs[@]}"} --reset
