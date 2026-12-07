@@ -212,15 +212,17 @@ When the app is device owner, the preferred way out for good is the maintenance 
 
 ### Keeping adb for later visits
 
-Two one-time commands, run over adb on the visit while it is connected:
+Three one-time commands, run over adb on the visit while it is connected:
 
 ```
 adb shell settings put global adb_allowed_connection_time 0
 adb shell pm grant net.backslasher.shamash android.permission.WRITE_SECURE_SETTINGS
+adb shell cmd notification allow_listener net.backslasher.shamash/net.backslasher.shamash.update.UpdateNoticeCleaner
 ```
 
 - `adb_allowed_connection_time 0` turns off Android's 7-day authorisation timeout (the "Disable adb authorization timeout" developer option), so a laptop that has been authorised stays authorised until the phone is reset.
 - `WRITE_SECURE_SETTINGS` lets the app switch wireless debugging back on at every start (`adb: wireless debugging turned on` in the log). The device-owner API cannot do that, and Android turns it off at every reboot. The app also re-asserts the setting whenever Wi-Fi connects, so it survives the boot order (the app starts before Wi-Fi is up, and Android reverts the setting while there is no Wi-Fi). The grant survives reboots and updates; it is not needed for the device-owner policies and the app starts fine without it.
+- `allow_listener` gives the app notification access so that its `UpdateNoticeCleaner` dismisses the system's "Shamash updated by your device owner" notification right after each self-update (`notice: dismissed ...` in the log). The app cannot give itself this access (writing `enabled_notification_listeners` is ignored on Android 14+, tested on the emulator). The grant survives reboots and self-updates (tested). Without it everything works and the notification just stays until swiped away; the log says `notice: no notification access` at every start.
 
 A later visit, on the house Wi-Fi: Maintenance, **Wireless debugging**, **Open pairing page** (Android's Developer options: scroll to Wireless debugging and tap it). That page shows the IP address and port, and, under "Pair device with pairing code", a one-time code. Then on the laptop:
 
@@ -253,10 +255,11 @@ At the phone, in this order. Stop at the first step whose output differs from th
    The phone must be listed as `device`. The pairing is per laptop and survives reboots; only the connect port changes. Fallback: USB cable, `adb devices`, accept the dialog on the phone with "Always allow from this computer".
 2. **State before.** `adb shell dumpsys package net.backslasher.shamash | grep -E 'versionName|installerPackageName|updateOwner'` (note the version and whether an `updateOwner` line exists); `adb shell dumpsys account | grep -c 'Account {'` must print `0`.
 3. **Install the new release over adb**, not through Obtainium, so no other installer holds update ownership: `adb install -r ~/Downloads/shamash-0.1.32.apk`. Expected `Success`. The app restarts by itself (it is the HOME app); if the screen is not the big button after 10 s, `adb shell am start -n net.backslasher.shamash/.MainActivity`.
-4. **Two one-time settings** (README "Keeping adb for later visits"):
+4. **Three one-time settings** (README "Keeping adb for later visits"):
    ```
    adb shell settings put global adb_allowed_connection_time 0
    adb shell pm grant net.backslasher.shamash android.permission.WRITE_SECURE_SETTINGS
+   adb shell cmd notification allow_listener net.backslasher.shamash/net.backslasher.shamash.update.UpdateNoticeCleaner
    ```
 5. **Device owner.** `adb shell dpm set-device-owner net.backslasher.shamash/.kiosk.ShamashAdminReceiver`. Expected the two `Success` / `Active admin set` lines. Then `adb reboot`; the Wi-Fi adb connection drops, and the app must come up as the only screen. Wait a minute, then reconnect: `adb mdns services` lists the phone with a new port (or read it from Developer options), `adb connect <ip:port>`; the new build has turned wireless debugging back on by itself. Check: `adb shell dumpsys device_policy | grep -A2 -i 'Device Owner'` names the package; `adb logcat -d -s Shamash | grep -E 'kiosk:|adb:|update:' | tail -20` shows the policy steps, `RECORD_AUDIO grant applied`, and `adb: wireless debugging ...`.
 6. **Wireless debugging from the menu.** Three-finger hold → Wireless debugging: the page must read "Wireless debugging: on" (the app re-asserted it after the reboot). Check "Open pairing page" lands on Developer options. Nothing to pair: step 1 did that. On later visits: `adb mdns services` finds the phone and its port; `adb connect <ip:port>`.

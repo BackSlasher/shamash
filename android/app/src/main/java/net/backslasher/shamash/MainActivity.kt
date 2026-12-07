@@ -29,6 +29,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 import net.backslasher.shamash.kiosk.AdbKeeper
+import net.backslasher.shamash.update.UpdateNoticeCleaner
 import net.backslasher.shamash.kiosk.AdbWifiState
 import net.backslasher.shamash.kiosk.DeviceInfo
 import net.backslasher.shamash.kiosk.KioskPolicy
@@ -212,6 +213,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         KioskPolicy.applyIfDeviceOwner(this) // before the permission check: it pre-grants the microphone
         AdbKeeper.ensureOn(this) // needs only WRITE_SECURE_SETTINGS, not device owner; never throws
+        UpdateNoticeCleaner.logAccess(this) // the "updated by your device owner" cleanup needs a one-time adb grant
         wifiWatcher.start() // and again whenever Wi-Fi connects: at boot Android reverts the setting until then
         setShowWhenLocked(true)
         setTurnScreenOn(true)
