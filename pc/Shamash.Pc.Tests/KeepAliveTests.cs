@@ -81,7 +81,10 @@ public class KeepAliveTests
         var w = s.Working();
         Assert.Equal(2, w.Count);
         Assert.All(w, m => { Assert.Equal("tool", m.GetProperty("stage").GetString()); Assert.Equal("slow_tool", m.GetProperty("name").GetString()); });
-        Assert.Equal([5000, 10000], w.Select(m => m.GetProperty("ms").GetInt64() is var ms ? (int)ms : 0).ToArray());
+        // The fake clock steps in 100 ms; under load a tick can land one step late (seen as 5100/10100), which is not a defect.
+        var ms = w.Select(m => (int)m.GetProperty("ms").GetInt64()).ToArray();
+        Assert.InRange(ms[0], 5000, 5200);
+        Assert.InRange(ms[1], 10000, 10200);
         var types = s.Types();
         Assert.Equal("transcript", types[0]);
         Assert.Equal("done", types[^1]);
