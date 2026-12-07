@@ -58,7 +58,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;bo
 <div>Heard: <span dir="auto">{{ r.get('transcript') or '-' }}</span></div>
 <div>Said: <span dir="auto">{{ r.get('reply') or '-' }}</span></div>
 {% for call in r.get('toolCalls') or [] %}<div class="tools" dir="auto">{{ tool_line(call) }}</div>{% endfor %}
-{% set u = r.get('usage') or {} %}<div class="tools">usage: {{ u.get('calls', 0) }} calls, in {{ u.get('input', 0) }}, cache read {{ u.get('cacheRead', 0) }}, cache write {{ u.get('cacheWrite', 0) }}, out {{ u.get('output', 0) }}</div>
+{% set u = r.get('usage') or {} %}<div class="tools">usage: {{ u.get('calls', 0) }} model calls, in {{ u.get('input', 0) }}, cache read {{ u.get('cacheRead', 0) }}, cache write {{ u.get('cacheWrite', 0) }}, out {{ u.get('output', 0) }}</div>
 </div>
 {% else %}<p>No turns uploaded yet.</p>{% endfor %}
 </body></html>
