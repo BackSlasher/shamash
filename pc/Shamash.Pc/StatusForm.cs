@@ -66,6 +66,7 @@ internal sealed class StatusForm : Form
             sb.AppendLine($"Link token: {(link.Token.Length > 4 ? link.Token[..4] : link.Token)}…");
         }
         sb.AppendLine(PhoneBattery.StatusLine(s.PhoneBattery));
+        sb.AppendLine(s.Index?.StatusLine() ?? "Search index: not checked yet");
         sb.AppendLine($"Config: {s.ConfigSummary ?? "-"}");
         sb.AppendLine($"Active turns: {s.ActiveTurns}");
         sb.AppendLine($"Last turn: {(s.LastTurnAt is { } t ? t.ToString("HH:mm:ss") : "none")} {s.LastTurnSummary}");

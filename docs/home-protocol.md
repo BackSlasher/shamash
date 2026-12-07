@@ -72,6 +72,7 @@ Request:
   "test": true
 }
 ```
+`machine.indexOk` is the cached result of the PC's Windows Search probe (a one-row index query every 5 minutes and after each document search): `true` if the index answered, `false` if it failed, `null` before the first probe.
 `test` is optional (boolean, any other type is `400`) and sent only by test machines (`homeTest`): `true` sets the
 client's test flag on the server, absent or `false` changes nothing, so a flag can only be removed in the UI. Phones have
 no flag of their own: a phone counts as a test phone while its PC is a test client.

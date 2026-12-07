@@ -26,6 +26,10 @@ public sealed class ServiceStatus
         try { return LinkProvider?.Invoke(); } catch { return null; }
     }
 
+    /// <summary>Windows Search index health, set by <see cref="IndexHealthService"/>; null until it starts.</summary>
+    public IndexHealth? Index { get; set; }
+    public bool? IndexOk => Index?.Ok;
+
     public int ActiveTurns { get; private set; }
     public DateTime? LastTurnAt { get; private set; }
     public string? LastTurnSummary { get; private set; }

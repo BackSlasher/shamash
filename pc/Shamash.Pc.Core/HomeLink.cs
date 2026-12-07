@@ -550,7 +550,7 @@ public sealed class HomeLinkService : BackgroundService
             u.Calls > 0 ? new HeartbeatUsage(u.Calls, u.Input, u.CacheWrite, u.CacheRead, u.Output) : null,
             st.LastError is { } e ? new HeartbeatError(e.At.ToUniversalTime(), e.Stage, e.Message) : null,
             st.PhoneBattery is { } pb ? new HeartbeatPhone(pb.SeenAt.ToUniversalTime(), pb.Level, pb.Charging) : null,
-            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), null),
+            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), st.IndexOk),
             st.UpdateState, st.PendingUpdateVersion,
             st.CurrentLink(),
             test ? true : null);

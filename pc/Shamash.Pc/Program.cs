@@ -59,6 +59,7 @@ internal static class Program
                 dataDir));
             builder.Services.AddHostedService<UpdateService>();
             builder.Services.AddHostedService<HeartbeatService>();
+            builder.Services.AddHostedService<IndexHealthService>();
             builder.Services.AddHostedService<LinkHostedService>();
             builder.Services.AddSingleton<HomeLinkService>();
             builder.Services.AddHostedService(sp => sp.GetRequiredService<HomeLinkService>());

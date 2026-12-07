@@ -355,6 +355,25 @@ public sealed class WindowsSearchIndex : IDocumentIndex
         return hits;
     }
 
+    /// <summary>Cheap health probe: a one-row query through the same provider and view the search tool uses. Throws or returns false when the index is down.</summary>
+    public static bool Probe(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        return ProbeWindows(ct);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool ProbeWindows(CancellationToken ct)
+    {
+        using var conn = new OleDbConnection(ConnectionString);
+        conn.Open();
+        using var cmd = new OleDbCommand("SELECT TOP 1 System.ItemPathDisplay FROM SYSTEMINDEX", conn) { CommandTimeout = 10 };
+        using var r = cmd.ExecuteReader();
+        ct.ThrowIfCancellationRequested();
+        r.Read(); // an empty index still answered
+        return true;
+    }
+
     /// <summary>Pure string building (UTF-16), so it is testable everywhere.</summary>
     public static string BuildSql(IReadOnlyList<string> roots, string query, IReadOnlyList<string> words, string kind, int max)
     {
@@ -437,7 +456,8 @@ public sealed class SearchDocumentsTool(IReadOnlyList<string> roots, IDocumentIn
         List<DocumentHit> hits;
         try { hits = [.. _index.Search(searchRoots, query, words, kind, max, ct).Where(h => !FileSkip.IsIgnored(h.FullPath))]; }
         catch (OperationCanceledException) { throw; }
-        catch (Exception) { return Unavailable; }
+        catch (Exception e) { ServiceStatus.Instance.Index?.Report(false, e.Message); return Unavailable; }
+        ServiceStatus.Instance.Index?.Report(true);
         // The index lags deletions: drop hits whose file is already gone.
         var stale = hits.RemoveAll(h => !File.Exists(h.FullPath));
         var staleNote = stale > 0 ? $"\n(index entries for files that no longer exist were ignored: {stale})" : "";
