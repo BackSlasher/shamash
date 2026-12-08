@@ -344,6 +344,13 @@ def test_phone_heartbeat_and_ui(env):
     signed(api, cid, k, b"{}", path="/api/pairing")
     page = ui.get(f"/clients/{cid}").text
     assert "Pixel 7 Pro" in page and "71%, charging" in page and "pc unreachable" in page
+    # The error (2026-11-28) is older than this heartbeat: shown aged and greyed as recovered, on its own line.
+    assert 'class="old">last error' in page and "(recovered: heartbeats since)" in page
+    assert "charging\n<div" in page or "charging\r\n<div" in page or "charging</" not in page
+    fresh = {**hb, "lastError": {"at": "2999-01-01T00:00:00Z", "stage": "home", "message": "still failing"}}
+    post(api, pid, pk, "/api/phones/heartbeat", fresh)
+    page = ui.get(f"/clients/{cid}").text
+    assert 'class="err">last error' in page and "still failing" in page and "recovered" not in page
     assert "192.168.1.50, 10.8.0.3" in page and "secr…" in page and "secrettoken123" not in page and "ab" * 32 in page
     assert "Pairing code" in page
     assert "71%, charging" in ui.get("/").text

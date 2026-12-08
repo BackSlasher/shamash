@@ -11,6 +11,7 @@ dt{color:#888}dd{margin:0;word-break:break-word}
 table{border-collapse:collapse;width:100%;font-size:.85rem;display:block;overflow-x:auto}
 td,th{padding:.15rem .5rem;text-align:left;white-space:nowrap}
 .err{color:#c00}
+.old{color:#888}
 button{padding:.4rem .8rem}
 .badge{font-size:.9rem;font-weight:normal;border:1px solid #8885;border-radius:6px;padding:.1rem .5rem;background:#8882}
 .turn{border-top:1px solid #8885;padding:.5rem 0}
@@ -43,7 +44,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;bo
 {% for ph in phones %}{% set r = ph.row %}
 <div class="{{ 'revoked' if r['revoked_at'] }}"><strong>{{ r['name'] }}</strong>{% if r['revoked_at'] %} (revoked){% endif %}
  {{ r['id'] }}, version {{ r['version'] or '-' }}, seen {{ ph.seen }}, battery {{ ph.battery or '-' }}
-{% if ph.error %}<span class="err">{{ ph.error.get('at') }} [{{ ph.error.get('stage') }}] {{ ph.error.get('message') }}</span>{% endif %}
+{% if ph.error %}<div class="{{ 'old' if ph.error_recovered else 'err' }}">last error {{ ph.error_age }} [{{ ph.error.get('stage') }}] {{ ph.error.get('message') }}{% if ph.error_recovered %} (recovered: heartbeats since){% endif %}</div>{% endif %}
 {% if not r['revoked_at'] %}<form method="post" action="/phones/{{ r['id'] }}/revoke" style="display:inline" onsubmit="return confirm('Revoke this phone?')"><button type="submit">Revoke</button></form>{% endif %}
 </div>
 {% else %}<p>No phones paired.</p>{% endfor %}

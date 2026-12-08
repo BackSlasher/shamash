@@ -83,7 +83,13 @@ def missing_feature_request(call: dict) -> str:
 
 def phone_view(p) -> dict:
     err = json.loads(p["last_error_json"]) if p["last_error_json"] else None
+    # The phone's last error is sticky (kept until a newer one replaces it): say how old it is, and call it
+    # recovered once a heartbeat has arrived after it, so a blip from hours ago does not read as a live fault.
+    err_at = parse_iso(err.get("at")) if err else None
+    seen_at = parse_iso(p["last_seen_at"])
+    recovered = bool(err_at and seen_at and seen_at > err_at)
     return {"row": p, "seen": relative(p["last_seen_at"]), "error": err,
+            "error_age": relative(err.get("at")) if err else None, "error_recovered": recovered,
             "battery": None if p["battery_level"] is None else f"{p['battery_level']}%{', charging' if p['charging'] else ''}"}
 
 
