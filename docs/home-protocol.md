@@ -176,7 +176,82 @@ Request: `{ "version": "0.1.26", "uptimeSeconds": 123, "battery": { "level": 71,
 Response `200`: `{ "serverTime": "..." }`. Every 5 minutes and at start. This is how the owner sees the phone's
 battery while nobody presses the button (the per-turn report in the link `hello` stays). `update` is the phone's self-update state (optional; the server ignores fields it does not know and does not store this one yet).
 
-### UI
+## Status samples (from 0.1.42)
+
+Heartbeats say how a device is now; they cannot say, for a past afternoon, whether the PC was awake while the phone
+could not reach it. Samples do: both the PC and the phone record one small status sample every 60 s, keep it in a
+bounded on-disk queue, and upload the queue to the home server. A sample that could not be sent while home was
+unreachable is sent later, so a missing minute on the server means the device was not running (PC asleep, off or the
+service dead; phone off or app dead), never "the internet was down".
+
+### `POST /api/samples` (signed, by a PC or a phone)
+
+Request: `{ "samples": [ { "at": "2026-12-18T15:22:00Z", ... }, ... ] }`, at most 500 per call, oldest first.
+The server resolves the device from `X-Shamash-Client` (`c_` PC, `p_` phone) and stores each sample as is, keyed by
+`(device, at)`; a sample whose key already exists is ignored, so retries are safe. Response `200`:
+`{ "accepted": N, "duplicates": M }`. `400` on a malformed body, more than 500 samples, or a sample without a string
+`at`. Samples are kept `HOME_SAMPLE_RETENTION_DAYS` days (default 35), independent of `HOME_RETENTION_DAYS`.
+
+Client rules (both sides):
+
+- Take a sample every 60 s while running (first one at start). `at` is UTC, to the second, using the clock offset the
+  client already keeps for signing.
+- Append to a local queue file (one JSON object per line). Cap it at 20160 samples (14 days); drop the oldest beyond.
+  The queue survives restarts.
+- After every heartbeat attempt that reached the server (any HTTP answer), send the oldest pending samples in
+  batches of up to 500 until the queue is empty or a call fails; remove a batch from the file only after its `200`.
+  Samples never delay a turn and never reach the screen.
+
+### PC sample
+
+```json
+{ "at": "...", "v": "0.1.42", "health": "idle|busy|error|starting",
+  "linkListening": true, "addresses": ["10.0.0.4"],
+  "listeners": 1, "listenOpens": 0, "listenCloses": 0, "turnHellos": 0, "badTokens": 0,
+  "lastPhoneAt": "..." | null, "homeOk": true }
+```
+
+- `linkListening`: the link server is accepting connections. `addresses`: as in the heartbeat `link` (no token, no
+  cert hash: samples never carry secrets).
+- `listeners`: phones holding a `listen` socket right now. `listenOpens` / `listenCloses` / `turnHellos` / `badTokens`:
+  counts since the previous sample.
+- `lastPhoneAt`: the last time any phone connection (listen or turn) said `hello` successfully.
+- `homeOk`: whether the most recent home call succeeded (false while the PC cannot reach the home server).
+- A gap of more than 120 s between two samples is how sleep shows: the PC writes no samples while asleep.
+
+### Phone sample
+
+```json
+{ "at": "...", "v": "0.1.42",
+  "pc": "up|down|unpaired", "pcAddr": "10.0.0.4" | null, "pcError": "..." | null, "pcUpSince": "..." | null,
+  "wifi": { "connected": true, "ssid": "..." | null, "ip": "10.0.0.7" | null },
+  "screen": "idle|listening|working|speaking|error|...", "errorKind": "no_network|..." | null, "screenSince": "...",
+  "battery": 71, "charging": true, "homeOk": true }
+```
+
+- `pc`: whether the phone's long-lived `listen` socket to the PC is open at sample time (`unpaired` with no PC record).
+  `pcAddr`: the address it is connected to, or the last one tried. `pcError`: the last connect failure since the previous
+  sample (null if none), at most 200 chars. `pcUpSince`: when the socket last opened, null while down.
+- `wifi`: the active Wi-Fi network, SSID if readable, the phone's IPv4 on it.
+- `screen`: the session state shown (lower-case enum name); `errorKind` when `screen` is `error`; `screenSince`: when
+  that state began. A grey screen stays until tapped, so `screen` alone does not say the PC is unreachable; `pc` does.
+
+### Phone heartbeat history
+
+From 0.1.42 the server also keeps every phone heartbeat (`phone_heartbeats`, same retention as PC heartbeats) and stores
+its `update` field, besides the latest-value columns on the phone row.
+
+### Timeline UI
+
+The client page links a **Timeline** (`/timeline/<clientId>?day=YYYY-MM-DD`, default today, Asia/Jerusalem days): one
+row of 1440 minute cells per lane, PC lanes from the PC's samples (sample present = awake, link listening, a phone
+listener held) and phone lanes from each paired phone's samples (sample present = app running, PC link up, Wi-Fi
+connected, screen grey, charging), hover shows the minute and the raw values. Below it, **Disconnects while awake**:
+every run of 3 or more minutes where the PC has a sample with `linkListening` true and the phone has a sample with `pc`
+not `up`, with start, end, duration, the phone's `pcError` and Wi-Fi at the time; and a summary line for the day
+(minutes PC awake, minutes phone up, minutes both up and linked, minutes of disconnect while awake).
+
+## Pairing UI
 
 The PC's page lists its paired phones (name, version, last seen, battery, revoke) and the outstanding pairing code
 if any. The front page shows each phone's battery and charging state next to its PC.
