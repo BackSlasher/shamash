@@ -5,7 +5,9 @@ import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.backslasher.shamash.core.BatteryReading
 
 private const val TAG = "Shamash"
@@ -27,6 +29,9 @@ class HomeSync(
     private val heartbeatEveryMs: Long = 5 * 60_000L,
     private val minRefreshGapMs: Long = 20_000L,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
+    /** Pending status samples; uploaded after each heartbeat attempt that got an HTTP answer. */
+    private val samples: SampleQueue? = null,
+    private val sampleBatch: Int = 500,
 ) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var lastError: HomeError? = null
@@ -67,17 +72,39 @@ class HomeSync(
         scope.launch {
             while (true) {
                 if (store.current != null) {
+                    var reached = false
                     try {
                         client.heartbeat(appVersion, uptimeSeconds(), battery(), lastError, update())
+                        reached = true
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         Log.w(TAG, "home: heartbeat failed: ${e.message}")
                         noteError("home", e.message ?: "heartbeat failed")
+                        reached = e is HomeReachedException
                     }
+                    if (reached) uploadSamples()
                 }
                 delay(heartbeatEveryMs)
             }
+        }
+    }
+
+    /** Sends the oldest pending samples in batches; a batch leaves the queue only after its 200; stops at a failure. */
+    suspend fun uploadSamples() {
+        val q = samples ?: return
+        while (true) {
+            val batch = withContext(Dispatchers.IO) { q.peek(sampleBatch) }
+            if (batch.isEmpty()) return
+            try {
+                client.postSamples(batch)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "home: sample upload failed: ${e.message}")
+                return
+            }
+            withContext(Dispatchers.IO) { q.removeFirst(batch.size) }
         }
     }
 

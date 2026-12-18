@@ -29,7 +29,11 @@ import net.backslasher.shamash.home.HomeSync
 import net.backslasher.shamash.home.Pairing
 import net.backslasher.shamash.home.PairingRequest
 import net.backslasher.shamash.home.PairingStore
+import net.backslasher.shamash.home.PcLinkStatus
+import net.backslasher.shamash.home.SampleQueue
+import net.backslasher.shamash.home.ScreenStatus
 import net.backslasher.shamash.home.StatusInputs
+import net.backslasher.shamash.home.StatusSampler
 import net.backslasher.shamash.home.StatusReport
 import net.backslasher.shamash.home.WifiName
 import net.backslasher.shamash.kiosk.AdbKeeper
@@ -67,6 +71,8 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
         deviceName = Build.MODEL ?: "phone",
         appVersion = BuildConfig.VERSION_NAME,
     )
+    @Volatile private var screenSinceMs = System.currentTimeMillis()
+    private val sampleQueue = SampleQueue(File(app.filesDir, "samples.jsonl"))
     private val startedAtNanos = System.nanoTime()
     private val sync = HomeSync(
         scope = viewModelScope,
@@ -76,6 +82,7 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
         battery = { battery.reading },
         uptimeSeconds = { (System.nanoTime() - startedAtNanos) / 1_000_000_000L },
         update = { updateManager.state.value.text },
+        samples = sampleQueue,
     )
 
     /** The pairing, null while unpaired. */
@@ -253,7 +260,36 @@ class ShamashViewModel(app: Application) : AndroidViewModel(app) {
         updateManager.start()
         sync.start()
         notifyChannel?.start()
+        viewModelScope.launch {
+            var last: ShamashState? = null
+            controller.model.collect { m ->
+                if (m.state != last) { last = m.state; screenSinceMs = System.currentTimeMillis() }
+            }
+        }
+        StatusSampler(
+            scope = viewModelScope,
+            queue = sampleQueue,
+            version = BuildConfig.VERSION_NAME,
+            pairing = { store.current },
+            pcLink = {
+                val n = notifyChannel
+                if (n == null) PcLinkStatus(false, null, null, null)
+                else PcLinkStatus(n.connected, n.currentAddress, n.takeFailure(), n.upSinceMs)
+            },
+            wifi = { WifiName.status(app) },
+            screen = {
+                val m = controller.model.value
+                ScreenStatus(
+                    m.state.name.lowercase(),
+                    if (m.state == ShamashState.ERROR) m.errorKind.name.lowercase() else null,
+                    screenSinceMs,
+                )
+            },
+            battery = { battery.reading },
+            clockOffsetSeconds = { homeClient.clockOffsetSeconds },
+        ).start()
     }
+
 
     /** The maintenance menu's "Update now" (device owner only). */
     fun updateNow() = launchAction { updateManager.updateNow() }

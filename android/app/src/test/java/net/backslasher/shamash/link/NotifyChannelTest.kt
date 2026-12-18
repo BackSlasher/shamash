@@ -110,4 +110,44 @@ class NotifyChannelTest {
         assertFalse(c.connected)
         assertEquals(0, server.requestCount)
     }
+
+    @Test fun tracksAddressUpSinceAndFailures() {
+        val dead = server.url("/").toString().replaceFirst("http", "ws")
+        val url = dead
+        server.close() // nothing listens: the connect fails
+        val c = NotifyChannel(
+            scope, { LinkEndpoint(listOf(url), "t", TlsPolicy.Platform) }, OkHttpClient(), {},
+            device = "T", connectTimeoutMs = 1_000, retryDelaysMs = listOf(50), nowMs = { 4242L },
+        )
+        channel = c
+        c.start()
+        waitFor { c.currentAddress != null }
+        assertFalse(c.connected)
+        assertEquals(null, c.upSinceMs)
+        val end = System.currentTimeMillis() + 5_000
+        var f: String? = null
+        while (f == null && System.currentTimeMillis() < end) { f = c.takeFailure(); Thread.sleep(10) }
+        assertTrue(f != null && f.length <= 200)
+        c.stop()
+        Thread.sleep(100)
+        assertTrue(c.currentAddress != null)
+    }
+
+    @Test fun upSinceIsSetWhileOpenAndClearedAfterClose() {
+        enqueueSocket()
+        val c = NotifyChannel(
+            scope, { LinkEndpoint(listOf(serverUrl), "t", TlsPolicy.Platform) }, OkHttpClient(), {},
+            device = "T", connectTimeoutMs = 1_500, retryDelaysMs = listOf(5_000), nowMs = { 4242L },
+        )
+        channel = c
+        c.start()
+        waitFor { c.connected }
+        assertEquals(4242L, c.upSinceMs)
+        assertEquals(server.hostName, c.currentAddress)
+        sockets[0].close(1000, "bye")
+        waitFor { !c.connected }
+        assertEquals(null, c.upSinceMs)
+        assertEquals("listen socket closed", c.takeFailure())
+        assertEquals(null, c.takeFailure())
+    }
 }

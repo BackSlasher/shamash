@@ -27,6 +27,9 @@ private val JSON_TYPE = "application/json".toMediaType()
 /** A failed call to the home server. Never shown to the grandfather. */
 open class HomeException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/** The server answered, but with an error status: it was reachable. */
+open class HomeReachedException(message: String) : HomeException(message)
+
 /** The server no longer knows this phone ("unknown client" / "revoked"): the pairing was deleted. */
 class HomeNotPairedException(message: String) : HomeException(message)
 
@@ -121,6 +124,14 @@ class HomeClient(
         }
     }
 
+    /** POST /api/samples with already-serialised sample lines (oldest first, at most 500); returns on 200. */
+    suspend fun postSamples(lines: List<String>) {
+        tracked {
+            val body = lines.joinToString(",", "{\"samples\":[", "]}")
+            adoptServerTime(json.parseToJsonElement(signed("POST", "/api/samples", body)).jsonObject)
+        }
+    }
+
     /** Records contact or failure in the pairing store around [block]. */
     private suspend fun <T> tracked(block: suspend () -> T): T {
         if (store.current == null) throw HomeNotPairedException("Not paired")
@@ -167,11 +178,11 @@ class HomeClient(
                                 store.clear()
                                 throw HomeNotPairedException("The home server no longer knows this phone ($why)")
                             } else {
-                                throw HomeException("Home server refused the signature: $why")
+                                throw HomeReachedException("Home server refused the signature: $why")
                             }
                         }
-                        r.code == 410 -> throw HomeException("The PC was revoked on the home server")
-                        else -> throw HomeException("Home server answered HTTP ${r.code} ${errorOf(text)}")
+                        r.code == 410 -> throw HomeReachedException("The PC was revoked on the home server")
+                        else -> throw HomeReachedException("Home server answered HTTP ${r.code} ${errorOf(text)}")
                     }
                 }
             } catch (e: HomeException) {
