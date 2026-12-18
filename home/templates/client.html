@@ -18,7 +18,7 @@ button{padding:.4rem .8rem}
 .tools{color:#888;font-size:.85rem;margin:.2rem 0}
 pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;border-radius:6px}
 </style></head><body>
-<p><a href="/">&larr; Clients</a> | <a href="/clients/{{ c['id'] }}/logs">Logs</a> | <a href="/missing-features">Missing features</a></p>
+<p><a href="/">&larr; Clients</a> | <a href="/clients/{{ c['id'] }}/logs">Logs</a> | <a href="/timeline/{{ c['id'] }}">Timeline</a> | <a href="/missing-features">Missing features</a></p>
 <h1>{{ c['name'] }}{% if c['revoked'] %} (revoked){% endif %}{% if c['is_test'] %} <span class="badge">test machine</span>{% endif %}</h1>
 <section>
 <h2>Steering</h2>
@@ -44,6 +44,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;bo
 {% for ph in phones %}{% set r = ph.row %}
 <div class="{{ 'revoked' if r['revoked_at'] }}"><strong>{{ r['name'] }}</strong>{% if r['revoked_at'] %} (revoked){% endif %}
  {{ r['id'] }}, version {{ r['version'] or '-' }}, seen {{ ph.seen }}, battery {{ ph.battery or '-' }}
+{% if phone_updates.get(r['id']) %}<div class="old">update: {{ phone_updates[r['id']] }}</div>{% endif %}
 {% if ph.error %}<div class="{{ 'old' if ph.error_recovered else 'err' }}">last error {{ ph.error_age }} [{{ ph.error.get('stage') }}] {{ ph.error.get('message') }}{% if ph.error_recovered %} (recovered: heartbeats since){% endif %}</div>{% endif %}
 {% if not r['revoked_at'] %}<form method="post" action="/phones/{{ r['id'] }}/revoke" style="display:inline" onsubmit="return confirm('Revoke this phone?')"><button type="submit">Revoke</button></form>{% endif %}
 </div>

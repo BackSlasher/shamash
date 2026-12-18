@@ -75,6 +75,20 @@ MIGRATIONS = [
     );
     CREATE INDEX phones_pc ON phones (pc_client_id);
     """,
+    """
+    CREATE TABLE samples (
+        device_id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (device_id, at)
+    );
+    CREATE TABLE phone_heartbeats (
+        phone_id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        json TEXT NOT NULL
+    );
+    CREATE INDEX phone_heartbeats_phone_at ON phone_heartbeats (phone_id, at);
+    """,
 ]
 
 # Added after the list above was in use; applied by migrate() guarded by PRAGMA table_info so a DB that already has
@@ -165,10 +179,14 @@ class Database:
                 (cid, limit)).fetchall()
         return [{"at": r["at"], "data": json.loads(r["json"])} for r in rows]
 
-    def cleanup(self, retention_days: int) -> int:
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    def cleanup(self, retention_days: int, sample_retention_days: int = 35) -> int:
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).strftime(fmt)
+        sample_cutoff = (datetime.now(timezone.utc) - timedelta(days=sample_retention_days)).strftime(fmt)
         with self.lock, self.conn:
             n = self.conn.execute("DELETE FROM heartbeats WHERE at < ?", (cutoff,)).rowcount
+            n += self.conn.execute("DELETE FROM phone_heartbeats WHERE at < ?", (cutoff,)).rowcount
+            n += self.conn.execute("DELETE FROM samples WHERE at < ?", (sample_cutoff,)).rowcount
             n += self.conn.execute("DELETE FROM turns WHERE time < ?", (cutoff,)).rowcount
             n += self.conn.execute("DELETE FROM logs WHERE time < ?", (cutoff,)).rowcount
             self.conn.execute("DELETE FROM pairings WHERE expires_at < ?", (cutoff,))
@@ -230,14 +248,43 @@ class Database:
         with self.lock, self.conn:
             self.conn.execute("UPDATE phones SET last_seen_at=? WHERE id=?", (now_iso(), pid))
 
-    def phone_heartbeat(self, pid: str, version, uptime, battery, last_error) -> None:
+    def phone_heartbeat(self, pid: str, version, uptime, battery, last_error, body: dict | None = None) -> None:
         with self.lock, self.conn:
+            if body is not None:
+                self.conn.execute("INSERT INTO phone_heartbeats (phone_id, at, json) VALUES (?,?,?)",
+                                  (pid, now_iso(), json.dumps(body)))
             self.conn.execute(
                 "UPDATE phones SET last_seen_at=?, version=COALESCE(?, version), uptime_seconds=?, battery_level=?, "
                 "charging=?, last_error_json=? WHERE id=?",
                 (now_iso(), version, uptime, battery["level"] if battery else None,
                  int(bool(battery.get("charging"))) if battery else None,
                  json.dumps(last_error) if last_error else None, pid))
+
+    def recent_phone_heartbeats(self, pid: str, limit: int = 20) -> list[dict]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT at, json FROM phone_heartbeats WHERE phone_id=? ORDER BY at DESC, rowid DESC LIMIT ?",
+                (pid, limit)).fetchall()
+        return [{"at": r["at"], "data": json.loads(r["json"])} for r in rows]
+
+    # status samples
+    def add_samples(self, device_id: str, samples: list[dict]) -> tuple[int, int]:
+        """Returns (accepted, duplicates); an existing (device, at) pair is kept."""
+        accepted = 0
+        with self.lock, self.conn:
+            for s in samples:
+                accepted += self.conn.execute(
+                    "INSERT OR IGNORE INTO samples (device_id, at, json) VALUES (?,?,?)",
+                    (device_id, s["at"], json.dumps(s, ensure_ascii=False))).rowcount
+        return accepted, len(samples) - accepted
+
+    def samples_between(self, device_id: str, start: str, end: str) -> list[dict]:
+        """Samples with start <= at < end (UTC ISO strings), oldest first."""
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT json FROM samples WHERE device_id=? AND at >= ? AND at < ? ORDER BY at",
+                (device_id, start, end)).fetchall()
+        return [json.loads(r["json"]) for r in rows]
 
     def revoke_phone(self, pid: str) -> None:
         with self.lock, self.conn:

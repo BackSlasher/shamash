@@ -21,6 +21,7 @@ from .ui import create_ui_app
 
 MAX_TURNS_PER_CALL = 200
 MAX_LOG_LINES_PER_CALL = 500
+MAX_SAMPLES_PER_CALL = 500
 
 
 def normalize_time(value) -> str:
@@ -43,10 +44,11 @@ def valid_link(link) -> bool:
             and isinstance(token, str) and len(token) <= 200)
 
 
-def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) -> FastAPI:
+def create_api_app(db: Database, enrol_token: str, retention_days: int = 365,
+                   sample_retention_days: int = 35) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
-        task = asyncio.create_task(cleanup_loop(db, retention_days))
+        task = asyncio.create_task(cleanup_loop(db, retention_days, sample_retention_days))
         yield
         task.cancel()
 
@@ -78,7 +80,7 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
             return None, None, "stale timestamp"
         if result != "ok":
             return None, None, "bad signature"
-        if is_phone != (kind == "phone"):
+        if kind != "any" and is_phone != (kind == "phone"):
             return None, None, 403
         if is_phone:
             db.touch_phone(cid)
@@ -167,6 +169,22 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
             return JSONResponse({"error": "bad request"}, status_code=400)
         return {"accepted": db.add_logs(client["id"], parsed)}
 
+    @app.post("/api/samples")
+    async def samples(request: Request):
+        client, body, reason = await authenticate(request, "any")
+        if client is None:
+            return unauthorized(reason)
+        try:
+            items = json.loads(body or b"{}")["samples"]
+            if not isinstance(items, list) or len(items) > MAX_SAMPLES_PER_CALL:
+                raise ValueError
+            if not all(isinstance(s, dict) and isinstance(s.get("at"), str) and s["at"] for s in items):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"error": "bad request"}, status_code=400)
+        accepted, duplicates = db.add_samples(client["id"], items)
+        return {"accepted": accepted, "duplicates": duplicates}
+
     @app.post("/api/pairing")
     async def pairing(request: Request):
         client, body, reason = await authenticate(request)
@@ -222,16 +240,16 @@ def create_api_app(db: Database, enrol_token: str, retention_days: int = 365) ->
                 raise ValueError
         except ValueError:
             return JSONResponse({"error": "bad request"}, status_code=400)
-        db.phone_heartbeat(phone["id"], str(version)[:50] if version else None, uptime, battery, err)
+        db.phone_heartbeat(phone["id"], str(version)[:50] if version else None, uptime, battery, err, d)
         return {"serverTime": now_iso()}
 
     return app
 
 
-async def cleanup_loop(db: Database, retention_days: int):
+async def cleanup_loop(db: Database, retention_days: int, sample_retention_days: int = 35):
     while True:
         await asyncio.sleep(24 * 3600)
-        await asyncio.to_thread(db.cleanup, retention_days)
+        await asyncio.to_thread(db.cleanup, retention_days, sample_retention_days)
 
 
 async def serve() -> None:
@@ -242,12 +260,13 @@ async def serve() -> None:
     os.makedirs(data_dir, exist_ok=True)
     db = Database(os.path.join(data_dir, "home.db"))
     retention = int(os.environ.get("HOME_RETENTION_DAYS", "365"))
-    db.cleanup(retention)  # also once at startup
+    sample_retention = int(os.environ.get("HOME_SAMPLE_RETENTION_DAYS", "35"))
+    db.cleanup(retention, sample_retention)  # also once at startup
     mode = os.environ.get("HOME_MODE", "all")
     servers = []
     if mode in ("all", "api"):
         servers.append(uvicorn.Server(uvicorn.Config(
-            create_api_app(db, enrol_token, retention), host="0.0.0.0",
+            create_api_app(db, enrol_token, retention, sample_retention), host="0.0.0.0",
             port=int(os.environ.get("HOME_API_PORT", "8000")), proxy_headers=True, forwarded_allow_ips="*")))
     if mode in ("all", "ui"):
         servers.append(uvicorn.Server(uvicorn.Config(

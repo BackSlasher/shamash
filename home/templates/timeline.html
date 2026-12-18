@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shamash home - timeline {{ c['name'] }} {{ day }}</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0 auto;max-width:70rem;padding:0 1rem;line-height:1.4}
+.lane{display:grid;grid-template-columns:12rem 1fr;align-items:center;gap:.5rem;margin:2px 0}
+.lane span{font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lane svg{width:100%;height:14px;background:#8882;display:block}
+.hours{display:grid;grid-template-columns:repeat(24,1fr);font-size:.7rem;color:#888}
+.hours i{font-style:normal;border-left:1px solid #8885;padding-left:2px}
+.ticks{display:grid;grid-template-columns:12rem 1fr;gap:.5rem}
+table{border-collapse:collapse;font-size:.85rem}
+td,th{padding:.15rem .6rem;text-align:left}
+#hover{font-family:monospace;font-size:.8rem;min-height:2.4rem;white-space:pre-wrap;word-break:break-word}
+h2{margin-top:1.5rem}
+</style></head><body>
+{% macro lane(l, key) %}
+<div class="lane"><span title="{{ l.label }}">{{ l.label }} ({{ l.count }})</span>
+<svg viewBox="0 0 1440 14" preserveAspectRatio="none" data-key="{{ key }}">{% for r in l.rects %}<rect x="{{ r.x }}" y="0" width="{{ r.w }}" height="14" fill="{{ l.color }}"><title>{{ r.title }}</title></rect>{% endfor %}</svg></div>
+{% endmacro %}
+<p><a href="/">&larr; Clients</a> | <a href="/clients/{{ c['id'] }}">{{ c['name'] }}</a></p>
+<h1>Timeline {{ day }} <small>(Asia/Jerusalem)</small></h1>
+<p><a href="/timeline/{{ c['id'] }}?day={{ prev }}">&larr; {{ prev }}</a>
+{% if next %} | <a href="/timeline/{{ c['id'] }}?day={{ next }}">{{ next }} &rarr;</a>{% endif %}</p>
+<div class="ticks"><span></span><div class="hours">{% for h in hours %}<i>{{ '%02d' % h }}</i>{% endfor %}</div></div>
+<div id="lanes">
+<h2>{{ c['name'] }}</h2>
+{% for l in t.pc_lanes %}{{ lane(l, 'pc') }}{% endfor %}
+{% for p in t.phones %}{% set pi = loop.index0 %}
+<h2>Phone {{ p.name }}</h2>
+{% for l in p.lanes %}{{ lane(l, pi) }}{% endfor %}
+{% endfor %}
+</div>
+<div id="hover">Hover a lane to see that minute's raw values.</div>
+{% for p in t.phones %}
+<h2>Disconnects while awake: {{ p.name }}</h2>
+<p>PC awake {{ p.summary.pc_awake }} min; phone up {{ p.summary.phone_up }} min; both up and linked {{ p.summary.both_linked }} min;
+disconnected while awake {{ p.summary.disconnected }} min.</p>
+{% if p.disconnects %}
+<table><tr><th>Start</th><th>End</th><th>Minutes</th><th>pcError</th><th>Wi-Fi</th></tr>
+{% for d in p.disconnects %}<tr><td>{{ d.start }}</td><td>{{ d.end }}</td><td>{{ d.minutes }}</td><td>{{ d.error or '-' }}</td><td>{{ d.ssid or '-' }} {{ d.ip or '' }}</td></tr>{% endfor %}
+</table>
+{% else %}<p>None.</p>{% endif %}
+{% else %}
+<h2>Disconnects while awake</h2><p>No paired phone.</p>
+{% endfor %}
+<script type="application/json" id="raw">{{ raw|tojson }}</script>
+<script>
+(function(){
+var raw=JSON.parse(document.getElementById('raw').textContent),out=document.getElementById('hover');
+function pad(n){return (n<10?'0':'')+n}
+document.getElementById('lanes').addEventListener('mousemove',function(e){
+ var svg=e.target.closest('svg');if(!svg)return;
+ var r=svg.getBoundingClientRect(),m=Math.max(0,Math.min(1439,Math.floor((e.clientX-r.left)/r.width*1440)));
+ var k=svg.dataset.key,src=k==='pc'?raw.pc:raw.phones[+k],s=src&&src[m];
+ out.textContent=pad(Math.floor(m/60))+':'+pad(m%60)+'  '+(s?JSON.stringify(s):'no sample');
+});
+})();
+</script>
+</body></html>

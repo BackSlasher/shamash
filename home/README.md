@@ -18,8 +18,16 @@ Python 3.12, FastAPI, SQLite (stdlib), Jinja2. One process runs two uvicorn serv
 | `HOME_ENROL_TOKEN` | required | shared token guarding registration only |
 | `HOME_DATA_DIR` | `/data` | SQLite database (`home.db`) lives here |
 | `HOME_RETENTION_DAYS` | `365` | heartbeats, turns and log lines older than this are deleted (at startup and daily); clients are kept |
+| `HOME_SAMPLE_RETENTION_DAYS` | `35` | status samples (`POST /api/samples`) older than this are deleted, independently of `HOME_RETENTION_DAYS` |
 | `HOME_API_PORT` / `HOME_UI_PORT` | `8000` / `8001` | listener ports |
 | `HOME_MODE` | `all` | `all`, `api` or `ui`: run only one listener (for proxies that need one service per port) |
+
+## Timeline
+
+`/timeline/<clientId>?day=YYYY-MM-DD` on the UI (linked from the client page and the front page; days are Asia/Jerusalem,
+needs `tzdata` which is in requirements.txt) draws one row of 1440 minute cells per lane from the PC's and its paired
+phones' status samples, and lists "Disconnects while awake": runs of 3+ minutes where the PC listened for the link but the
+phone's link was not up. Phone heartbeats are also kept in `phone_heartbeats` (normal retention).
 
 ## Run locally
 

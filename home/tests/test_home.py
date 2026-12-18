@@ -453,3 +453,141 @@ def test_existing_db_gains_is_test_column(tmp_path):
     db = Database(p)
     assert db.get_client("c_old")["is_test"] == 0
     Database(p)  # second start is a no-op
+
+
+# ---- status samples, phone heartbeat history, timeline ----
+
+def pc_sample(at, listening=True, listeners=1):
+    return {"at": at, "v": "0.1.42", "health": "idle", "linkListening": listening, "addresses": ["10.0.0.4"],
+            "listeners": listeners, "homeOk": True}
+
+
+def phone_sample(at, pc="up", err=None, screen="idle", charging=False):
+    return {"at": at, "v": "0.1.42", "pc": pc, "pcError": err, "wifi": {"connected": True, "ssid": "home", "ip": "10.0.0.7"},
+            "screen": screen, "battery": 50, "charging": charging, "homeOk": True}
+
+
+def minutes(first_utc_hour, first_min, n, make):
+    """n consecutive one-minute samples on 2026-12-17 starting at the given UTC time."""
+    out = []
+    for i in range(n):
+        total = first_utc_hour * 60 + first_min + i
+        out.append(make(f"2026-12-17T{total // 60:02d}:{total % 60:02d}:00Z"))
+    return out
+
+
+def test_samples_endpoint(env):
+    db, api, _ = env
+    k, cid = enrolled(api)
+    pk, _, _, r = pair(api, k, cid)
+    pid = r.json()["phoneId"]
+    batch = {"samples": [pc_sample("2026-12-17T10:00:00Z"), pc_sample("2026-12-17T10:01:00Z")]}
+    assert post(api, cid, k, "/api/samples", batch).json() == {"accepted": 2, "duplicates": 0}
+    again = {"samples": batch["samples"] + [pc_sample("2026-12-17T10:02:00Z")]}
+    assert post(api, cid, k, "/api/samples", again).json() == {"accepted": 1, "duplicates": 2}
+    assert post(api, pid, pk, "/api/samples", {"samples": [phone_sample("2026-12-17T10:00:00Z")]}).json() == \
+        {"accepted": 1, "duplicates": 0}  # same `at` under another device is not a duplicate
+    assert post(api, cid, k, "/api/samples", {"samples": []}).json() == {"accepted": 0, "duplicates": 0}
+    for bad in ({}, {"samples": "x"}, {"samples": [1]}, {"samples": [{"v": 1}]}, {"samples": [{"at": 5}]},
+                {"samples": [pc_sample(f"2026-12-17T10:00:{i % 60:02d}Z") for i in range(501)]}):
+        assert post(api, cid, k, "/api/samples", bad).status_code == 400
+    assert signed(api, cid, k, b"[]", path="/api/samples").status_code == 400
+    assert signed(api, cid, k, b"nope", path="/api/samples").status_code == 400
+    assert post(api, cid, k, "/api/samples", {"samples": [pc_sample(f"2026-12-17T11:{i // 60:02d}:{i % 60:02d}Z")
+                                                         for i in range(500)]}).json()["accepted"] == 500
+    r = post(api, "c_nope", k, "/api/samples", batch)
+    assert (r.status_code, r.json()) == (401, {"error": "unknown client"})
+    other, _ = new_key()
+    assert post(api, cid, other, "/api/samples", batch).status_code == 401
+    db.revoke_phone(pid)
+    r = post(api, pid, pk, "/api/samples", batch)
+    assert (r.status_code, r.json()) == (401, {"error": "revoked"})
+    db.revoke(cid)
+    assert post(api, cid, k, "/api/samples", batch).json() == {"error": "revoked"}
+
+
+def test_sample_retention_is_separate(env):
+    db, api, _ = env
+    k, cid = enrolled(api)
+    old_hb = "2020-01-01T00:00:00Z"
+    from datetime import datetime, timedelta, timezone
+    def ago(days):
+        return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    post(api, cid, k, "/api/samples", {"samples": [pc_sample(ago(40)), pc_sample(ago(10))]})
+    db.add_heartbeat(cid, {"version": "40d"}, at=ago(40))
+    assert db.cleanup(365) == 1  # the 40-day-old sample goes (35 d), the heartbeat stays (365 d)
+    assert [s["at"] for s in db.samples_between(cid, "2000", "3000")] == [ago(10)]
+    assert len(db.recent_heartbeats(cid)) == 1
+    assert db.cleanup(30, 400) == 1  # heartbeat now older than 30 d, sample of 10 d kept under 400 d
+    assert len(db.samples_between(cid, "2000", "3000")) == 1
+
+
+def test_phone_heartbeat_history_keeps_update(env):
+    db, api, ui = env
+    k, cid = enrolled(api)
+    pk, _, _, r = pair(api, k, cid)
+    pid = r.json()["phoneId"]
+    post(api, pid, pk, "/api/phones/heartbeat", {"version": "0.1.42", "uptimeSeconds": 5, "update": "downloaded 0.1.43"})
+    post(api, pid, pk, "/api/phones/heartbeat", {"version": "0.1.42", "uptimeSeconds": 9, "update": "idle"})
+    hist = db.recent_phone_heartbeats(pid)
+    assert [h["data"]["update"] for h in hist] == ["idle", "downloaded 0.1.43"]
+    assert hist[0]["data"]["uptimeSeconds"] == 9 and hist[0]["at"].endswith("Z")
+    assert db.get_phone(pid)["uptime_seconds"] == 9  # latest-value columns still updated
+    assert "update: idle" in ui.get(f"/clients/{cid}").text
+    db.conn.execute("UPDATE phone_heartbeats SET at='2020-01-01T00:00:00Z' WHERE json LIKE '%downloaded%'")
+    assert db.cleanup(365) == 1
+    assert len(db.recent_phone_heartbeats(pid)) == 1
+
+
+def test_timeline_timezone_bucketing():
+    from datetime import date
+    from app import timeline
+    s = [{"at": "2026-12-17T22:30:00Z"}]
+    assert timeline.bucket(s, date(2026, 12, 18)) == {30: s[0]}  # 00:30 Jerusalem (UTC+2)
+    assert timeline.bucket(s, date(2026, 12, 17)) == {}
+    assert timeline.day_bounds(date(2026, 12, 18)) == ("2026-12-17T22:00:00Z", "2026-12-18T22:00:00Z")
+
+
+def test_timeline_page(env):
+    db, api, ui = env
+    k, cid = enrolled(api)
+    pk, _, _, r = pair(api, k, cid)
+    pid = r.json()["phoneId"]
+    # 2026-12-18 in Jerusalem = 2026-12-17T22:00Z onward. PC awake 60 min from 00:00 local, listening throughout.
+    post(api, cid, k, "/api/samples", {"samples": minutes(22, 0, 60, pc_sample)})
+    # Phone: up for 10 min, down for 7 min (pcError), up 3, down 2 (too short), then 38 up. No sample after minute 60.
+    phone = []
+    for i, m in enumerate(minutes(22, 0, 60, lambda at: at)):
+        if 10 <= i < 17:
+            phone.append(phone_sample(m, pc="down", err="timeout", screen="error"))
+        elif 20 <= i < 22:
+            phone.append(phone_sample(m, pc="down", err="refused"))
+        else:
+            phone.append(phone_sample(m, charging=(i < 5)))
+    post(api, pid, pk, "/api/samples", {"samples": phone})
+    r = ui.get(f"/timeline/{cid}?day=2026-12-18")
+    assert r.status_code == 200
+    page = r.text
+    assert "2026-12-17" in page and "Timeline 2026-12-18" in page
+    assert "PC awake (60)" in page and "screen grey (7)" in page and "charging (5)" in page
+    assert "<tr><td>00:10</td><td>00:17</td><td>7</td><td>timeout</td><td>home 10.0.0.7</td></tr>" in page
+    assert "refused" not in page.split("Disconnects while awake")[1].split("<script")[0]  # the 2-minute gap is below the 3-minute rule
+    assert "PC awake 60 min; phone up 60 min; both up and linked 51 min;" in page
+    assert "disconnected while awake 7 min" in page
+    assert "day=2026-12-17" in page and "day=2026-12-19" in page
+    # the same samples are not on the previous day, and a bad day is a 400
+    assert "PC awake (0)" in ui.get(f"/timeline/{cid}?day=2026-12-17").text
+    assert ui.get(f"/timeline/{cid}?day=nope").status_code == 400
+    assert ui.get("/timeline/c_nope").status_code == 404
+    assert ui.get(f"/timeline/{cid}").status_code == 200
+    # a revoked phone gets no lanes; the client page links the timeline
+    db.revoke_phone(pid)
+    assert "Phone Pixel" not in ui.get(f"/timeline/{cid}?day=2026-12-18").text
+    assert f"/timeline/{cid}" in ui.get(f"/clients/{cid}").text
+
+
+def test_timeline_never_shows_the_link_token(env):
+    db, api, ui = env
+    k, cid = enrolled(api)
+    post(api, cid, k, "/api/heartbeat", {"version": "1", "link": LINK})
+    assert "secrettoken123" not in ui.get(f"/timeline/{cid}").text

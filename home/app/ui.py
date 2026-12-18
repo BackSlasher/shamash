@@ -1,11 +1,12 @@
 """Server-rendered status UI (port 8001). No auth here: the house reverse proxy requires a client certificate."""
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from .db import COMMANDS
+from . import timeline
 from fastapi.templating import Jinja2Templates
 
 # USD per million tokens (Opus 5.5).
@@ -140,7 +141,27 @@ def create_ui_app(db) -> FastAPI:
             "c": c, "control": db.control(cid), "turns": db.recent_turns(cid, 50), "tool_line": tool_line,
             "commands": COMMANDS, "phones": [phone_view(p) for p in db.phones_of(cid)],
             "pairing": db.outstanding_pairing(cid), "link": link_view(c),
+            "phone_updates": {p["id"]: (db.recent_phone_heartbeats(p["id"], 1) or [{"data": {}}])[0]["data"].get("update")
+                              for p in db.phones_of(cid)},
         })
+
+    @app.get("/timeline/{cid}")
+    def timeline_page(request: Request, cid: str, day: str = ""):
+        c = client_or_404(cid)
+        today = datetime.now(timeline.TZ).date()
+        try:
+            d = date.fromisoformat(day) if day else today
+        except ValueError:
+            raise HTTPException(400, "day must be YYYY-MM-DD")
+        start, end = timeline.day_bounds(d)
+        phones = [p for p in db.phones_of(cid) if not p["revoked_at"]]
+        t = timeline.build(db.samples_between(cid, start, end),
+                           [(p["name"], db.samples_between(p["id"], start, end)) for p in phones], d)
+        raw = {"pc": t["pc_raw"], "phones": [p["raw"] for p in t["phones"]]}
+        return TEMPLATES.TemplateResponse(request, "timeline.html", {
+            "c": c, "t": t, "day": d.isoformat(), "prev": (d - timedelta(days=1)).isoformat(),
+            "next": (d + timedelta(days=1)).isoformat(), "raw": raw,
+            "hours": range(24)})
 
     @app.get("/clients/{cid}/turns/{turn_id}")
     def turn_page(request: Request, cid: str, turn_id: str):

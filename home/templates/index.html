@@ -29,7 +29,7 @@ button{padding:.4rem .8rem}
 <section class="{{ 'revoked' if r['revoked'] }}">
 <h2><a href="/clients/{{ r['id'] }}">{{ r['name'] }}</a>{% if r['revoked'] %} (revoked){% endif %}{% if r['is_test'] %} <small>(test machine)</small>{% endif %}</h2>
 <dl>
-<dt>Id</dt><dd>{{ r['id'] }}</dd>
+<dt>Id</dt><dd>{{ r['id'] }} (<a href="/timeline/{{ r['id'] }}">timeline</a>)</dd>
 <dt>Last seen</dt><dd>{{ c.seen }}</dd>
 <dt>Version</dt><dd>{{ r['last_version'] or '-' }}</dd>
 <dt>Health</dt><dd>{{ l.get('health', '-') }}</dd>
