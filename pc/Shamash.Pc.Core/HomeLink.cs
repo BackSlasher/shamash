@@ -220,6 +220,10 @@ public sealed class HomeClient
     public Task UploadTurnsAsync(IReadOnlyList<HomeTurn> turns, CancellationToken ct) =>
         PostSignedAsync("turns", HomeUploadQueue.BuildBody(turns), ct);
 
+    /// <summary>Signed <c>POST /api/samples</c> with the given sample lines (at most 500); returns on 200, throws otherwise.</summary>
+    public Task UploadSamplesAsync(IReadOnlyList<string> lines, CancellationToken ct) =>
+        PostSignedAsync("samples", StatusSampleStore.BuildBody(lines), ct);
+
     /// <summary>Signed <c>POST /api/logs</c>; returns on 200, throws otherwise.</summary>
     public Task UploadLogsAsync(IReadOnlyList<LogLine> lines, CancellationToken ct) =>
         PostSignedAsync("logs", HomeLogUpload.BuildBody(lines), ct);
@@ -310,6 +314,7 @@ public sealed class HomeLinkService : BackgroundService
     private readonly HomeUploadQueue _queue;
     private readonly MemoryLogSink _logSink;
     private readonly UpdateControl _control;
+    private readonly StatusSampleStore _samples;
     private HomeClient? _client;
     private bool? _lastOk;
     private bool? _lastUploadOk;
@@ -320,14 +325,16 @@ public sealed class HomeLinkService : BackgroundService
     public HomeLinkService(ILogger<HomeLinkService> log)
     {
         _log = log; _queue = HomeUploadQueue.Instance; _logSink = MemoryLogSink.Instance; _control = UpdateControl.Instance;
+        _samples = StatusSampleStore.Default;
     }
 
     /// <summary>Tests: own queue, log sink and update control unless given, so nothing is shared between tests.</summary>
     public HomeLinkService(ILogger<HomeLinkService> log, ShamashSettings settings, HttpMessageHandler? handler, string dir,
-        HomeUploadQueue? queue = null, MemoryLogSink? logSink = null, UpdateControl? control = null)
+        HomeUploadQueue? queue = null, MemoryLogSink? logSink = null, UpdateControl? control = null, StatusSampleStore? samples = null)
     {
         _log = log; _settings = settings; _handler = handler; _dir = dir;
         _queue = queue ?? new HomeUploadQueue(); _logSink = logSink ?? new MemoryLogSink(); _control = control ?? new UpdateControl();
+        _samples = samples ?? new StatusSampleStore(Path.Combine(dir, "samples.jsonl"));
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -408,6 +415,7 @@ public sealed class HomeLinkService : BackgroundService
                 await RegisterAsync(settings, ct);
                 reply = await _client.HeartbeatAsync(BuildBody(settings.HomeTest), ct);
             }
+            ServiceStatus.Instance.HomeOk = true;
             ServiceStatus.Instance.HomeReply(reply.DesiredVersion, reply.Hold);
             Changed(true, "home: heartbeat ok (desired {0}, hold {1})", reply.DesiredVersion ?? "-", reply.Hold);
             Steer(reply);
@@ -417,8 +425,15 @@ public sealed class HomeLinkService : BackgroundService
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
         catch (Exception e)
         {
+            ServiceStatus.Instance.HomeOk = false;
             Changed(false, "home: link failed: {0}", e.GetType().Name + ": " + Scrub(e.Message, settings));
+            // Any HTTP answer (even an error status) means the server is reachable: queued samples may go.
+            if (e is HttpRequestException { StatusCode: not null } or HomeAuthException or HomeClockException) await UploadSamplesAsync(ct);
             return false;
+        }
+        finally
+        {
+            if (_client is { } c) ServiceStatus.Instance.HomeClockOffsetSeconds = c.ClockOffsetSeconds;
         }
     }
 
@@ -450,6 +465,29 @@ public sealed class HomeLinkService : BackgroundService
     {
         await UploadTurnsAsync(ct);
         await UploadLogsAsync(ct);
+        await UploadSamplesAsync(ct);
+    }
+
+    /// <summary>Sends the queued status samples oldest first in batches of up to 500; a batch leaves the file only after its 200. Stops at the first failure.</summary>
+    private async Task UploadSamplesAsync(CancellationToken ct)
+    {
+        if (_client?.ClientId is null) return;
+        try
+        {
+            while (true)
+            {
+                var batch = _samples.Peek();
+                if (batch.RawLines == 0) break;
+                if (batch.Lines.Count > 0) await _client.UploadSamplesAsync(batch.Lines, ct);
+                _samples.Remove(batch);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            ServiceStatus.Instance.HomeOk = false;
+            UploadChanged(false, "home: sample upload failed ({0})", e.GetType().Name + ": " + e.Message);
+        }
     }
 
     private async Task UploadTurnsAsync(CancellationToken ct)

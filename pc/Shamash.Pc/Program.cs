@@ -61,6 +61,7 @@ internal static class Program
             builder.Services.AddHostedService<HeartbeatService>();
             builder.Services.AddHostedService<IndexHealthService>();
             builder.Services.AddHostedService<LinkHostedService>();
+            builder.Services.AddHostedService<StatusSampler>();
             builder.Services.AddSingleton<HomeLinkService>();
             builder.Services.AddHostedService(sp => sp.GetRequiredService<HomeLinkService>());
             using var host = builder.Build();

@@ -14,12 +14,14 @@ internal sealed class LinkKit : IAsyncDisposable
     public readonly string IdentityDir;
     public LinkIdentity Identity { get; }
     public LinkServer Server { get; }
+    /// <summary>The server's own counters, so tests running in parallel do not share them.</summary>
+    public ServiceStatus Status { get; } = new();
 
     public LinkKit(TurnPipeline? pipeline = null, ILoggerFactory? logs = null)
     {
         IdentityDir = Path.Combine(Dir, "id");
         Identity = LinkIdentity.LoadOrCreate(IdentityDir, Token);
-        Server = new LinkServer(logs ?? NullLoggerFactory.Instance, 0, Dir, Identity, pipeline);
+        Server = new LinkServer(logs ?? NullLoggerFactory.Instance, 0, Dir, Identity, pipeline) { Status = Status };
     }
 
     public Task StartAsync() => Server.StartAsync();

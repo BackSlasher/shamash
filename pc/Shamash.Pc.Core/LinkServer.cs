@@ -24,6 +24,10 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, int port, string ou
     public const int MaxMessageBytes = 1 << 20;
 
     private readonly ILogger _log = loggerFactory.CreateLogger<LinkServer>();
+
+    /// <summary>Where connection counters go; tests give their own so parallel tests do not share counts.</summary>
+    public ServiceStatus Status { get; init; } = ServiceStatus.Instance;
+
     private WebApplication? _app;
     private readonly Lazy<TurnPipeline> _pipeline = new(() => pipeline ?? TurnPipeline.Create(
         ShamashSettings.LoadDefault(loggerFactory.CreateLogger<ShamashSettings>()), SharedHttp.Client, loggerFactory));
@@ -129,6 +133,7 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, int port, string ou
                                 && tk.ValueKind == JsonValueKind.String ? tk.GetString() : null;
                             if (!identity.TokenMatches(presented))
                             {
+                                Status.BadToken();
                                 _log.LogWarning("link: bad token from {Peer}; closing", peer);
                                 await RejectAsync(ws);
                                 return;
@@ -138,12 +143,15 @@ public sealed class LinkServer(ILoggerFactory loggerFactory, int port, string ou
                         if (type == "hello" && root!.RootElement.TryGetProperty("mode", out var lm) && lm.ValueKind == JsonValueKind.String && lm.GetString() == "listen")
                         {
                             _log.LogInformation("link: listen hello from {Peer}", peer);
-                            await HandleListenAsync(ws, peer, buf, loopCts.Token);
+                            Status.ListenOpened(DateTimeOffset.UtcNow);
+                            try { await HandleListenAsync(ws, peer, buf, loopCts.Token); }
+                            finally { Status.ListenClosed(); }
                             return;
                         }
                         if (type == "hello")
                         {
                             if (root!.RootElement.TryGetProperty("sampleRate", out var sr) && sr.TryGetInt32(out var v) && v > 0) rate = v;
+                            Status.TurnHello(DateTimeOffset.UtcNow);
                             var wasConversation = conversation;
                             conversation = root.RootElement.TryGetProperty("mode", out var mode)
                                 && mode.ValueKind == JsonValueKind.String && mode.GetString() == "conversation";

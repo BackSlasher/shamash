@@ -74,6 +74,38 @@ public sealed class ServiceStatus
         }
     }
 
+    // Status samples (docs/home-protocol.md): counters since the previous sample, plus the state a sample reports.
+    private int _listenOpens, _listenCloses, _turnHellos, _badTokens, _listeners;
+    private DateTimeOffset? _lastPhoneAt;
+    private bool _homeOk = true;
+    private long _homeClockOffset;
+
+    /// <summary>A phone opened a <c>listen</c> socket (after its hello).</summary>
+    public void ListenOpened(DateTimeOffset now) { lock (_lock) { _listenOpens++; _listeners++; _lastPhoneAt = now; } }
+    public void ListenClosed() { lock (_lock) { _listenCloses++; _listeners = Math.Max(0, _listeners - 1); } }
+    /// <summary>A phone said hello on a turn connection.</summary>
+    public void TurnHello(DateTimeOffset now) { lock (_lock) { _turnHellos++; _lastPhoneAt = now; } }
+    public void BadToken() { lock (_lock) _badTokens++; }
+
+    /// <summary>Whether the latest home call succeeded; true until one fails (a PC without home never reports a failure).</summary>
+    public bool HomeOk { get { lock (_lock) return _homeOk; } set { lock (_lock) _homeOk = value; } }
+
+    /// <summary>Server time minus local time in seconds, kept by the home client; stamps the samples.</summary>
+    public long HomeClockOffsetSeconds { get { lock (_lock) return _homeClockOffset; } set { lock (_lock) _homeClockOffset = value; } }
+
+    public sealed record SampleCounters(int Listeners, int ListenOpens, int ListenCloses, int TurnHellos, int BadTokens, DateTimeOffset? LastPhoneAt, bool HomeOk);
+
+    /// <summary>Reads the sample fields and resets the per-sample counters.</summary>
+    public SampleCounters TakeSampleCounters()
+    {
+        lock (_lock)
+        {
+            var c = new SampleCounters(_listeners, _listenOpens, _listenCloses, _turnHellos, _badTokens, _lastPhoneAt, _homeOk);
+            _listenOpens = _listenCloses = _turnHellos = _badTokens = 0;
+            return c;
+        }
+    }
+
     public sealed record ErrorInfo(DateTime At, string Stage, string Message);
     public ErrorInfo? LastError { get; private set; }
 
