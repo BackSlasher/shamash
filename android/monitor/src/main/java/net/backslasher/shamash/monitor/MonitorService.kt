@@ -77,7 +77,7 @@ class MonitorService : Service() {
         const val NOTIFICATION_ID = 1
         const val REFRESH_EVERY_MS = 5 * 60 * 1000L
 
-        /** Starts the service (or, if it is running, asks it to refresh now). Safe from the UI and from boot. */
+        /** Starts the service (or, if it is running, asks it to refresh now). Only the app itself starts it: no autostart on boot or after an update. */
         fun start(context: Context, refreshNow: Boolean = false) {
             val i = Intent(context, MonitorService::class.java)
             if (refreshNow) i.action = ACTION_REFRESH

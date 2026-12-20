@@ -23,6 +23,11 @@ Add the app from this repository's GitHub URL, then in the app's settings:
 Monitor releases are tagged `monitor-v<version>` and are never marked "latest", so they do not affect the kiosk
 app's own updates.
 
+## Starting and stopping
+
+The app never starts by itself: not after a reboot and not after an update. Open it to bring the notification
+back. Force stop removes it until the next time you open the app.
+
 ## What the notification means
 
 Red, always there, one line (tap for details, "Refresh" to check now). It refreshes every 5 minutes, when the
