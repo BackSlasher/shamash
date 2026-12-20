@@ -96,6 +96,8 @@ MIGRATIONS = [
 COLUMN_ADDITIONS = [("clients", "is_test", "INTEGER NOT NULL DEFAULT 0")]
 
 COMMANDS = ("check_update", "restart")
+# Commands that carry arguments; queued through their own form, never offered as a plain button.
+ARG_COMMANDS = ("set_anthropic_key",)
 PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIRING_MINUTES = 10
 
@@ -374,14 +376,14 @@ class Database:
                 "ON CONFLICT(client_id) DO UPDATE SET hold=excluded.hold, desired_version=excluded.desired_version",
                 (cid, int(hold), desired_version))
 
-    def queue_command(self, cid: str, command: str) -> None:
-        if command not in COMMANDS:
+    def queue_command(self, cid: str, command: str, args: dict | None = None) -> None:
+        if command not in COMMANDS and command not in ARG_COMMANDS:
             raise ValueError("unknown command")
         with self.lock, self.conn:
             self.conn.execute("INSERT OR IGNORE INTO client_control (client_id) VALUES (?)", (cid,))
             cmds = json.loads(self.conn.execute(
                 "SELECT pending_commands FROM client_control WHERE client_id=?", (cid,)).fetchone()[0])
-            cmds.append({"id": "k_" + secrets.token_hex(4), "type": command, "args": {}})
+            cmds.append({"id": "k_" + secrets.token_hex(4), "type": command, "args": args or {}})
             self.conn.execute("UPDATE client_control SET pending_commands=? WHERE client_id=?",
                               (json.dumps(cmds), cid))
 

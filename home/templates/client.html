@@ -33,6 +33,11 @@ pre{white-space:pre-wrap;word-break:break-word;background:#8881;padding:.5rem;bo
 {% endfor %}
 </p>
 {% if control.commands %}<p>Waiting for the next heartbeat: {% for k in control.commands %}{{ k.type }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+<form method="post" action="/clients/{{ c['id'] }}/anthropic-key" autocomplete="off">
+<label>Replace Anthropic API key <input type="password" name="key" autocomplete="off" placeholder="sk-ant-..." required></label>
+<button type="submit">Queue</button>
+</form>
+<p><small>Anthropic key on the PC: {% if key_hint %}&hellip;{{ key_hint }}{% else %}unknown{% endif %}. Needs PC 0.1.44 or later; older versions ignore it.</small></p>
 <form method="post" action="/clients/{{ c['id'] }}/test">
 {% if c['is_test'] %}<input type="hidden" name="test" value="0"><button type="submit">Unmark test machine</button>
 {% else %}<input type="hidden" name="test" value="1"><button type="submit">Mark as test machine</button>{% endif %}

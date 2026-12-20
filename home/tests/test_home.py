@@ -201,6 +201,28 @@ def test_heartbeat_delivers_command_once(env):
     assert signed(api, cid, k, b"{}").json()["commands"] == []
 
 
+def test_set_anthropic_key_command(env):
+    db, api, ui = env
+    k, cid = enrolled(api)
+    secret = "sk-ant-api03-SECRETVALUE1234"
+    for bad in ("", "   ", "sk-other-123", "sk-ant-a b", "sk-ant-a\nb"):
+        assert ui.post(f"/clients/{cid}/anthropic-key", data={"key": bad}, follow_redirects=False).status_code == 400
+    assert db.control(cid)["commands"] == []
+    assert ui.post(f"/clients/{cid}/anthropic-key", data={"key": f"  {secret}  "}, follow_redirects=False).status_code == 303
+    assert ui.post(f"/clients/{cid}/command", data={"command": "set_anthropic_key"}, follow_redirects=False).status_code == 400
+    page = ui.get(f"/clients/{cid}").text
+    assert "SECRETVALUE" not in page and "set_anthropic_key" in page
+    first = signed(api, cid, k, json.dumps({"machine": {"anthropicKeyHint": "1234"}}).encode()).json()
+    assert first["commands"] == [{"id": first["commands"][0]["id"], "type": "set_anthropic_key", "args": {"key": secret}}]
+    assert signed(api, cid, k, json.dumps({"machine": {"anthropicKeyHint": "1234"}}).encode()).json()["commands"] == []
+    assert secret not in json.dumps(db.control(cid))
+    with db.lock:
+        raw = db.conn.execute("SELECT pending_commands FROM client_control WHERE client_id=?", (cid,)).fetchone()[0]
+        assert raw == "[]"
+        assert "SECRETVALUE" not in "".join(str(r) for r in db.conn.iterdump())
+    assert "1234" in ui.get(f"/clients/{cid}").text
+
+
 def test_ui_pages_render(env):
     db, api, ui = env
     k, cid = enrolled(api, "saba-pc")

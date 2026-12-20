@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serilog.Events;
 using Serilog.Parsing;
@@ -117,6 +118,111 @@ public class HomeUploadTests : IDisposable
         Assert.True(await svc.TickAsync(Settings(), default));
         Assert.False(control.Hold);
         Assert.Equal(1, control.CheckTriggers);
+    }
+
+    private sealed class CapturingLogger : ILogger<HomeLinkService>
+    {
+        public List<(LogLevel Level, string Text)> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add((logLevel, formatter(state, exception) + exception));
+    }
+
+    private const string NewKey = "sk-ant-api03-NEWSECRETVALUEabcd";
+    private const string SetKeyReply = """{"hold":false,"commands":[{"id":"k1","type":"set_anthropic_key","args":{"key":"sk-ant-api03-NEWSECRETVALUEabcd"}}]}""";
+
+    private (HomeLinkService Svc, CapturingLogger Log, string Config, Func<int> Stops, FakeHandler H) KeyService(
+        Func<HttpResponseMessage> anthropic, string? existingConfig, string? envKey = null)
+    {
+        var cfg = Path.Combine(_dir, "cfg", "config.json");
+        if (existingConfig is not null) { Directory.CreateDirectory(Path.GetDirectoryName(cfg)!); File.WriteAllText(cfg, existingConfig); }
+        var h = new FakeHandler((r, b) => r.RequestUri!.Host == "api.anthropic.com" ? anthropic() : Route(r, SetKeyReply));
+        var log = new CapturingLogger();
+        var stops = 0;
+        var svc = new HomeLinkService(log, Settings(), h, _dir, new HomeUploadQueue(), null, new UpdateControl(), null,
+            cfg, n => n == "ANTHROPIC_API_KEY" ? envKey : null) { StopHost = () => stops++ };
+        return (svc, log, cfg, () => stops, h);
+    }
+
+    private static string AllLogs(CapturingLogger l) => string.Join("\n", l.Lines.Select(x => x.Text));
+
+    [Fact]
+    public async Task SetAnthropicKey_Accepted_WritesKeyKeepsOtherFields_AndStops()
+    {
+        var (svc, log, cfg, stops, h) = KeyService(() => new HttpResponseMessage(HttpStatusCode.OK), """{"elevenLabsKey":"el","anthropicApiKey":"sk-ant-old","documentRoots":["C:\\Docs"]}""");
+        Assert.True(await svc.TickAsync(Settings(), default));
+        var root = JsonDocument.Parse(File.ReadAllText(cfg)).RootElement;
+        Assert.Equal(NewKey, root.GetProperty("anthropicApiKey").GetString());
+        Assert.Equal("el", root.GetProperty("elevenLabsKey").GetString());
+        Assert.Equal("C:\\Docs", root.GetProperty("documentRoots")[0].GetString());
+        Assert.Equal(1, stops());
+        Assert.False(File.Exists(cfg + ".tmp"));
+        Assert.Contains(log.Lines, l => l.Level == LogLevel.Information && l.Text.Contains("Anthropic key updated (ends ...abcd); restarting to apply"));
+        Assert.DoesNotContain("NEWSECRET", AllLogs(log));
+        Assert.Contains(h.Calls, c => c.Path == "/v1/models");
+    }
+
+    [Fact]
+    public async Task SetAnthropicKey_CreatesConfigWhenMissing()
+    {
+        var (svc, _, cfg, stops, _) = KeyService(() => new HttpResponseMessage(HttpStatusCode.OK), null);
+        Assert.True(await svc.TickAsync(Settings(), default));
+        Assert.Equal(NewKey, JsonDocument.Parse(File.ReadAllText(cfg)).RootElement.GetProperty("anthropicApiKey").GetString());
+        Assert.Equal(1, stops());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task SetAnthropicKey_Rejected_KeepsConfig(HttpStatusCode status)
+    {
+        const string original = """{"anthropicApiKey":"sk-ant-old"}""";
+        var (svc, log, cfg, stops, _) = KeyService(() => new HttpResponseMessage(status), original);
+        Assert.True(await svc.TickAsync(Settings(), default));
+        Assert.Equal(original, File.ReadAllText(cfg));
+        Assert.Equal(0, stops());
+        Assert.Contains(log.Lines, l => l.Level == LogLevel.Warning && l.Text.Contains($"rejected by Anthropic (HTTP {(int)status}); kept the current key"));
+        Assert.DoesNotContain("NEWSECRET", AllLogs(log));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetAnthropicKey_NetworkFailureOrServerError_StillSaves(bool networkError)
+    {
+        var (svc, log, cfg, stops, _) = KeyService(
+            () => networkError ? throw new HttpRequestException("secret " + NewKey) : new HttpResponseMessage(HttpStatusCode.InternalServerError), """{"llm":"claude"}""");
+        Assert.True(await svc.TickAsync(Settings(), default));
+        var root = JsonDocument.Parse(File.ReadAllText(cfg)).RootElement;
+        Assert.Equal(NewKey, root.GetProperty("anthropicApiKey").GetString());
+        Assert.Equal("claude", root.GetProperty("llm").GetString());
+        Assert.Equal(1, stops());
+        Assert.Contains(log.Lines, l => l.Level == LogLevel.Warning && l.Text.Contains("saving it anyway"));
+        Assert.DoesNotContain("NEWSECRET", AllLogs(log));
+    }
+
+    [Fact]
+    public async Task SetAnthropicKey_EnvVarSet_WarnsAndDoesNotStop()
+    {
+        var (svc, log, cfg, stops, _) = KeyService(() => new HttpResponseMessage(HttpStatusCode.OK), "{}", envKey: "sk-ant-fromenv");
+        Assert.True(await svc.TickAsync(Settings(), default));
+        Assert.Equal(NewKey, JsonDocument.Parse(File.ReadAllText(cfg)).RootElement.GetProperty("anthropicApiKey").GetString());
+        Assert.Equal(0, stops());
+        Assert.Contains(log.Lines, l => l.Level == LogLevel.Warning && l.Text.Contains("ANTHROPIC_API_KEY environment variable overrides"));
+    }
+
+    [Fact]
+    public void Heartbeat_CarriesOnlyLastFourOfTheKey()
+    {
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var s = new ShamashSettings(null, "sk-ant-api03-SECRETwxyz", "claude", "v", "m");
+        var hint = HomeLinkService.KeyHint(s);
+        Assert.Equal("wxyz", hint);
+        var json = JsonSerializer.Serialize(HomeLinkService.BuildBody(false, hint), web);
+        Assert.Contains("\"anthropicKeyHint\":\"wxyz\"", json);
+        Assert.DoesNotContain("SECRET", json);
+        Assert.Null(HomeLinkService.KeyHint(Settings()));
     }
 
     [Fact]

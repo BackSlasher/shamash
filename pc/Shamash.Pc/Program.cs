@@ -76,7 +76,9 @@ internal static class Program
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-            using var tray = new TrayApp(dataDir, host.Services.GetRequiredService<IHostApplicationLifetime>(), host.Services.GetRequiredService<HomeLinkService>());
+            var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+            host.Services.GetRequiredService<HomeLinkService>().StopHost = lifetime.StopApplication;
+            using var tray = new TrayApp(dataDir, lifetime, host.Services.GetRequiredService<HomeLinkService>());
             Application.Run(tray);
 
             Log.Information("Quit from the tray menu; stopping");

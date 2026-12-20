@@ -139,7 +139,7 @@ def create_ui_app(db) -> FastAPI:
         c = client_or_404(cid)
         return TEMPLATES.TemplateResponse(request, "client.html", {
             "c": c, "control": db.control(cid), "turns": db.recent_turns(cid, 50), "tool_line": tool_line,
-            "commands": COMMANDS, "phones": [phone_view(p) for p in db.phones_of(cid)],
+            "commands": COMMANDS, "key_hint": ((db.recent_heartbeats(cid, 1) or [{"data": {}}])[0]["data"].get("machine") or {}).get("anthropicKeyHint"), "phones": [phone_view(p) for p in db.phones_of(cid)],
             "pairing": db.outstanding_pairing(cid), "link": link_view(c),
             "phone_updates": {p["id"]: (db.recent_phone_heartbeats(p["id"], 1) or [{"data": {}}])[0]["data"].get("update")
                               for p in db.phones_of(cid)},
@@ -258,10 +258,18 @@ def create_ui_app(db) -> FastAPI:
     @app.post("/clients/{cid}/command")
     def command(cid: str, command: str = Form(...)):
         client_or_404(cid)
-        try:
-            db.queue_command(cid, command)
-        except ValueError:
+        if command not in COMMANDS:
             raise HTTPException(400, "unknown command")
+        db.queue_command(cid, command)
+        return RedirectResponse(f"/clients/{cid}", status_code=303)
+
+    @app.post("/clients/{cid}/anthropic-key")
+    def anthropic_key(cid: str, key: str = Form("")):
+        client_or_404(cid)
+        key = key.strip()
+        if not key.startswith("sk-ant-") or any(ch.isspace() for ch in key):
+            raise HTTPException(400, "not an Anthropic API key (must start with sk-ant-, no spaces)")
+        db.queue_command(cid, "set_anthropic_key", {"key": key})
         return RedirectResponse(f"/clients/{cid}", status_code=303)
 
     @app.post("/clients/{cid}/test")

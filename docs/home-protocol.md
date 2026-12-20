@@ -74,6 +74,7 @@ Request:
   "test": true
 }
 ```
+`machine.anthropicKeyHint` is the last 4 characters of the Anthropic key the PC is running with, or `null` (PC 0.1.44 or later); the client page shows it as "Anthropic key on the PC: ...abcd".
 `machine.indexOk` is the cached result of the PC's Windows Search probe (a one-row index query every 5 minutes and after each document search): `true` if the index answered, `false` if it failed, `null` before the first probe.
 `machine.display` is an optional, read-only probe of display settings (Office Click-to-Run version/channel, Outlook `UI Theme` and every value of `Options\General`, Adobe Reader/Acrobat accessibility colour preferences and exe versions) recomputed at most every 6 hours on Windows and omitted elsewhere; absent items are `null`, strings are cut to 100 characters, binary values appear as `{"binaryLength": n}`, and no file paths are sent.
 `test` is optional (boolean, any other type is `400`) and sent only by test machines (`homeTest`): `true` sets the
@@ -82,7 +83,7 @@ no flag of their own: a phone counts as a test phone while its PC is a test clie
 Response `200`:
 ```json
 { "serverTime": "2026-11-27T13:08:00Z", "desiredVersion": "0.1.21" | null, "hold": false,
-  "commands": [ { "id": "k_1a2b3c4d", "type": "check_update" | "restart", "args": {} } ] }
+  "commands": [ { "id": "k_1a2b3c4d", "type": "check_update" | "restart" | "set_anthropic_key", "args": {} } ] }
 ```
 Steering, set per client in the UI (the front page's global desired version and hold apply too; `hold` is true if
 either is set):
@@ -94,7 +95,7 @@ either is set):
   updates to the latest GitHub release.
 - `commands`: one-shot. The server clears the queue when it sends the reply, so a command is delivered once (there is
   no acknowledgement). Command types: `check_update` (check for an update now) and `restart` (restart the service;
-  a PC without a restart path logs a warning and ignores it). A PC ignores types it does not know.
+  a PC without a restart path logs a warning and ignores it). `set_anthropic_key` (PC 0.1.44 or later) carries `args: {"key": "sk-ant-..."}`, queued from the client page's "Replace Anthropic API key" form (the server only accepts a trimmed value starting with `sk-ant-` and without whitespace, never renders it back and deletes it from the queue when the reply is sent). The PC checks the key with `GET https://api.anthropic.com/v1/models`: HTTP 401/403 keeps the current key; a network error or other status still saves it. It sets `anthropicApiKey` in `config.json` (other fields kept), then exits cleanly so the scheduled-task watchdog starts it again within 5 minutes with the new key (if the `ANTHROPIC_API_KEY` environment variable is set it would override the file, so the PC only warns and does not restart). Only the last 4 characters are ever logged. A PC ignores types it does not know.
 
 ### `POST /api/turns` (signed)
 

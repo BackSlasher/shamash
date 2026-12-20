@@ -110,7 +110,8 @@ public sealed record HeartbeatReply(string? DesiredVersion, bool Hold, IReadOnly
 public sealed record HeartbeatUsage(int Calls, long Input, long CacheWrite, long CacheRead, long Output);
 public sealed record HeartbeatError(DateTime At, string Stage, string Message);
 public sealed record HeartbeatMachine(string Name, string Os, bool OfficeInstalled, bool? IndexOk,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] System.Text.Json.Nodes.JsonObject? Display = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] System.Text.Json.Nodes.JsonObject? Display = null,
+    string? AnthropicKeyHint = null);
 
 /// <summary>The heartbeat's <c>phone</c> object: when the phone last reported and what it said.</summary>
 public sealed record HeartbeatPhone(DateTime LastSeenAt, int BatteryLevel, bool Charging);
@@ -316,6 +317,9 @@ public sealed class HomeLinkService : BackgroundService
     private readonly MemoryLogSink _logSink;
     private readonly UpdateControl _control;
     private readonly StatusSampleStore _samples;
+    private readonly string? _configPath;
+    private readonly Func<string, string?> _getEnv;
+    private bool _stopAfterTick;
     private HomeClient? _client;
     private bool? _lastOk;
     private bool? _lastUploadOk;
@@ -327,12 +331,18 @@ public sealed class HomeLinkService : BackgroundService
     {
         _log = log; _queue = HomeUploadQueue.Instance; _logSink = MemoryLogSink.Instance; _control = UpdateControl.Instance;
         _samples = StatusSampleStore.Default;
+        _getEnv = Environment.GetEnvironmentVariable;
     }
+
+    /// <summary>Asks the host to stop (clean exit); set by the app. The scheduled-task watchdog starts it again.</summary>
+    public Action? StopHost { get; set; }
 
     /// <summary>Tests: own queue, log sink and update control unless given, so nothing is shared between tests.</summary>
     public HomeLinkService(ILogger<HomeLinkService> log, ShamashSettings settings, HttpMessageHandler? handler, string dir,
-        HomeUploadQueue? queue = null, MemoryLogSink? logSink = null, UpdateControl? control = null, StatusSampleStore? samples = null)
+        HomeUploadQueue? queue = null, MemoryLogSink? logSink = null, UpdateControl? control = null, StatusSampleStore? samples = null,
+        string? configPath = null, Func<string, string?>? getEnv = null)
     {
+        _configPath = configPath; _getEnv = getEnv ?? Environment.GetEnvironmentVariable;
         _log = log; _settings = settings; _handler = handler; _dir = dir;
         _queue = queue ?? new HomeUploadQueue(); _logSink = logSink ?? new MemoryLogSink(); _control = control ?? new UpdateControl();
         _samples = samples ?? new StatusSampleStore(Path.Combine(dir, "samples.jsonl"));
@@ -407,20 +417,21 @@ public sealed class HomeLinkService : BackgroundService
             _client ??= CreateClient(settings);
             if (_client.ClientId is null) await RegisterAsync(settings, ct);
             HeartbeatReply reply;
-            try { reply = await _client.HeartbeatAsync(BuildBody(settings.HomeTest), ct); }
+            try { reply = await _client.HeartbeatAsync(BuildBody(settings.HomeTest, KeyHint(settings)), ct); }
             catch (HomeAuthException)
             {
                 // Revoked or lost on the server: register again once, then retry the heartbeat once.
                 _log.LogWarning("home: heartbeat refused with 401, registering again");
                 _client.ForgetRegistration();
                 await RegisterAsync(settings, ct);
-                reply = await _client.HeartbeatAsync(BuildBody(settings.HomeTest), ct);
+                reply = await _client.HeartbeatAsync(BuildBody(settings.HomeTest, KeyHint(settings)), ct);
             }
             ServiceStatus.Instance.HomeOk = true;
             ServiceStatus.Instance.HomeReply(reply.DesiredVersion, reply.Hold);
             Changed(true, "home: heartbeat ok (desired {0}, hold {1})", reply.DesiredVersion ?? "-", reply.Hold);
-            Steer(reply);
+            await SteerAsync(reply, settings, ct);
             await UploadAsync(ct);
+            if (_stopAfterTick) { _stopAfterTick = false; StopHost?.Invoke(); }
             return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
@@ -439,7 +450,7 @@ public sealed class HomeLinkService : BackgroundService
     }
 
     /// <summary>Applies the reply: hold flag, then the one-shot commands (the server sends each once).</summary>
-    private void Steer(HeartbeatReply reply)
+    private async Task SteerAsync(HeartbeatReply reply, ShamashSettings settings, CancellationToken ct)
     {
         _control.Hold = reply.Hold;
         foreach (var cmd in reply.Commands)
@@ -454,11 +465,88 @@ public sealed class HomeLinkService : BackgroundService
                     // Velopack only restarts as part of applying an update; there is no plain restart path to call.
                     _log.LogWarning("home: restart requested; not supported");
                     break;
+                case "set_anthropic_key":
+                    await SetAnthropicKeyAsync(cmd, settings, ct);
+                    break;
                 default:
                     _log.LogInformation("home: ignoring unknown command {Type}", cmd.Type);
                     break;
             }
         }
+    }
+
+    /// <summary>Last 4 characters of the configured key, or null. The only part of a key that is ever logged or sent.</summary>
+    public static string? KeyHint(ShamashSettings s) =>
+        s.AnthropicApiKey is { Length: >= 8 } k ? k[^4..] : null;
+
+    /// <summary>
+    /// Validates the new key with Anthropic, writes it into config.json and asks the host to stop. Settings and the
+    /// Claude model objects are built once at startup (tools hold the key too), so a live swap is not cheap: the
+    /// app exits cleanly and the scheduled-task watchdog relaunches it within 5 minutes.
+    /// </summary>
+    private async Task SetAnthropicKeyAsync(HomeCommand cmd, ShamashSettings settings, CancellationToken ct)
+    {
+        var key = cmd.Args is { ValueKind: JsonValueKind.Object } a && a.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String
+            ? k.GetString()!.Trim() : "";
+        if (!key.StartsWith("sk-ant-", StringComparison.Ordinal) || key.Length < 12 || key.Any(char.IsWhiteSpace))
+        {
+            _log.LogWarning("home: set_anthropic_key ignored: the value is not an Anthropic key");
+            return;
+        }
+        var tail = key[^4..];
+        try
+        {
+            using var http = _handler is null ? null : new HttpClient(_handler, disposeHandler: false);
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.anthropic.com/v1/models");
+            req.Headers.Add("x-api-key", key);
+            req.Headers.Add("anthropic-version", "2023-06-01");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            using var resp = await (http ?? SharedHttp.Client).SendAsync(req, cts.Token);
+            var code = (int)resp.StatusCode;
+            if (code is 401 or 403)
+            {
+                _log.LogWarning("home: new Anthropic key rejected by Anthropic (HTTP {Status}); kept the current key", code);
+                return;
+            }
+            if (!resp.IsSuccessStatusCode)
+                _log.LogWarning("home: could not verify the new Anthropic key (HTTP {Status}); saving it anyway", code);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        catch (Exception e)
+        {
+            _log.LogWarning("home: could not verify the new Anthropic key ({Error}); saving it anyway", e.GetType().Name);
+        }
+        try { SaveKey(key); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _log.LogWarning("home: could not save the new Anthropic key ({Error}); kept the current key", e.GetType().Name);
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(_getEnv("ANTHROPIC_API_KEY")))
+        {
+            _log.LogWarning("home: Anthropic key saved (ends ...{Tail}), but the ANTHROPIC_API_KEY environment variable overrides config.json; remove the variable for it to apply", tail);
+            return;
+        }
+        _log.LogInformation("home: Anthropic key updated (ends ...{Tail}); restarting to apply", tail);
+        _stopAfterTick = true;
+    }
+
+    /// <summary>Sets <c>anthropicApiKey</c> in the first existing config file (else the per-user one), keeping every other field; temp file, then atomic replace.</summary>
+    private void SaveKey(string key)
+    {
+        var candidates = ShamashSettings.DefaultConfigCandidates();
+        var path = _configPath ?? candidates.FirstOrDefault(File.Exists) ?? candidates[0];
+        System.Text.Json.Nodes.JsonObject root = new();
+        if (File.Exists(path))
+            root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(path),
+                documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }) as System.Text.Json.Nodes.JsonObject
+                ?? throw new JsonException("config.json is not an object");
+        root["anthropicApiKey"] = key;
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
     }
 
     /// <summary>Right after a heartbeat: queued turns, then new log lines. Never throws; failures keep the data for the next try.</summary>
@@ -576,7 +664,7 @@ public sealed class HomeLinkService : BackgroundService
     private static string Scrub(string message, ShamashSettings s) =>
         string.IsNullOrEmpty(s.HomeEnrolToken) ? message : message.Replace(s.HomeEnrolToken, "***");
 
-    public static HeartbeatBody BuildBody(bool test = false)
+    public static HeartbeatBody BuildBody(bool test = false, string? keyHint = null)
     {
         var st = ServiceStatus.Instance;
         var u = st.UsageToday;
@@ -589,7 +677,7 @@ public sealed class HomeLinkService : BackgroundService
             u.Calls > 0 ? new HeartbeatUsage(u.Calls, u.Input, u.CacheWrite, u.CacheRead, u.Output) : null,
             st.LastError is { } e ? new HeartbeatError(e.At.ToUniversalTime(), e.Stage, e.Message) : null,
             st.PhoneBattery is { } pb ? new HeartbeatPhone(pb.SeenAt.ToUniversalTime(), pb.Level, pb.Charging) : null,
-            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), st.IndexOk, DisplayProbeCache.Default.Get()),
+            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), st.IndexOk, DisplayProbeCache.Default.Get(), keyHint),
             st.UpdateState, st.PendingUpdateVersion,
             st.CurrentLink(),
             test ? true : null);
