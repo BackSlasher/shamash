@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "shamash"
 include(":app")
+include(":monitor")
