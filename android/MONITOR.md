@@ -17,7 +17,7 @@ is protected by a client certificate.
 
 Add the app from this repository's GitHub URL, then in the app's settings:
 
-- Filter releases by tag: regex `^monitor-v`
+- Filter release titles by regex: `^Shamash Monitor` (this field matches the release title, not the tag)
 - APK filter (regex): `shamash-monitor-.*\.apk`
 
 Monitor releases are tagged `monitor-v<version>` and are never marked "latest", so they do not affect the kiosk
