@@ -66,13 +66,16 @@ Request:
   "usageToday": { "calls": 21, "input": 9000, "cacheWrite": 0, "cacheRead": 120000, "output": 2100 } | null,
   "lastError": { "at": "...", "stage": "llm", "message": "..." } | null,
   "phone": { "lastSeenAt": "...", "batteryLevel": 71, "charging": true } | null,
-  "machine": { "name": "...", "os": "Windows 11 ...", "officeInstalled": true, "indexOk": true } | null,
+  "machine": { "name": "...", "os": "Windows 11 ...", "officeInstalled": true, "indexOk": true,
+              "display": { "office": { "c2rProducts": "O365ProPlusRetail", "c2rVersion": "16.0.17928.20156", "c2rChannel": "492350f6-3a01-4f97-b9c0-c7c6ddf67d60", "platform": "x64", "outlookExeVersion": "16.0.17928.20156", "msiOffice": false, "uiTheme": 4, "outlookGeneral": { "ReadingPane": 1 } },
+                           "reader": { "installs": [ { "key": "DC", "exeVersion": "25.1.20467.0" } ], "prefs": { "DC": { "originals": { "iAccessColorPolicy": 2, "bAccessOverrideDocColors": 0, "cAccessTextColor": { "iAccessRed": 255 } }, "access": { "bOverrideLineArtColors": 1 } } } } } } | null,
   "update": "0.1.36 downloaded, waiting for the 03:00-05:00 window",
   "pendingUpdate": "0.1.36" | null,
   "test": true
 }
 ```
 `machine.indexOk` is the cached result of the PC's Windows Search probe (a one-row index query every 5 minutes and after each document search): `true` if the index answered, `false` if it failed, `null` before the first probe.
+`machine.display` is an optional, read-only probe of display settings (Office Click-to-Run version/channel, Outlook `UI Theme` and every value of `Options\General`, Adobe Reader/Acrobat accessibility colour preferences and exe versions) recomputed at most every 6 hours on Windows and omitted elsewhere; absent items are `null`, strings are cut to 100 characters, binary values appear as `{"binaryLength": n}`, and no file paths are sent.
 `test` is optional (boolean, any other type is `400`) and sent only by test machines (`homeTest`): `true` sets the
 client's test flag on the server, absent or `false` changes nothing, so a flag can only be removed in the UI. Phones have
 no flag of their own: a phone counts as a test phone while its PC is a test client.

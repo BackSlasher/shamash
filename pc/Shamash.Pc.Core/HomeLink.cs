@@ -109,7 +109,8 @@ public sealed record HeartbeatReply(string? DesiredVersion, bool Hold, IReadOnly
 
 public sealed record HeartbeatUsage(int Calls, long Input, long CacheWrite, long CacheRead, long Output);
 public sealed record HeartbeatError(DateTime At, string Stage, string Message);
-public sealed record HeartbeatMachine(string Name, string Os, bool OfficeInstalled, bool? IndexOk);
+public sealed record HeartbeatMachine(string Name, string Os, bool OfficeInstalled, bool? IndexOk,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] System.Text.Json.Nodes.JsonObject? Display = null);
 
 /// <summary>The heartbeat's <c>phone</c> object: when the phone last reported and what it said.</summary>
 public sealed record HeartbeatPhone(DateTime LastSeenAt, int BatteryLevel, bool Charging);
@@ -588,7 +589,7 @@ public sealed class HomeLinkService : BackgroundService
             u.Calls > 0 ? new HeartbeatUsage(u.Calls, u.Input, u.CacheWrite, u.CacheRead, u.Output) : null,
             st.LastError is { } e ? new HeartbeatError(e.At.ToUniversalTime(), e.Stage, e.Message) : null,
             st.PhoneBattery is { } pb ? new HeartbeatPhone(pb.SeenAt.ToUniversalTime(), pb.Level, pb.Charging) : null,
-            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), st.IndexOk),
+            new HeartbeatMachine(Environment.MachineName, RuntimeInformation.OSDescription, OfficeInstalled(), st.IndexOk, DisplayProbeCache.Default.Get()),
             st.UpdateState, st.PendingUpdateVersion,
             st.CurrentLink(),
             test ? true : null);
