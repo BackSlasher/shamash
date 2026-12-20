@@ -49,6 +49,12 @@ internal static class Program
             .WriteTo.Sink(MemoryLogSink.Instance)
             .CreateLogger();
 
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => RunMarker.End(dataDir); // update restart / session end exit through here; a crash or kill does not
+        var unclean = RunMarker.Begin(dataDir, HeartbeatService.AppVersion, DateTimeOffset.Now, StatusSampleStore.Default);
+        if (unclean is not null) Log.Warning("{Message}", unclean);
+        // Off the startup path: a task from before the watchdog triggers is replaced (not run).
+        _ = Task.Run(() => StartupTask.UpgradeIfNeeded(m => Log.Information("{Message}", m), m => Log.Warning("{Message}", m)));
+
         try
         {
             var builder = Host.CreateApplicationBuilder(args);
@@ -75,6 +81,7 @@ internal static class Program
 
             Log.Information("Quit from the tray menu; stopping");
             host.StopAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            RunMarker.End(dataDir);
             return 0;
         }
         catch (Exception e)

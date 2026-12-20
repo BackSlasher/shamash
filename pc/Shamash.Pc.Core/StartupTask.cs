@@ -20,6 +20,40 @@ public static class StartupTask
         return File.Exists(stub) ? stub : Environment.ProcessPath ?? stub;
     }
 
+    /// <summary>Event log query for "the system resumed from sleep" (System log, Power-Troubleshooter event 1).</summary>
+    public const string WakeSubscription =
+        "<QueryList><Query Id=\"0\" Path=\"System\"><Select Path=\"System\">" +
+        "*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]</Select></Query></QueryList>";
+
+    /// <summary>True when the registered task's XML (<c>schtasks /Query /XML</c>) lacks the watchdog triggers.</summary>
+    public static bool NeedsUpgrade(string? queriedXml)
+    {
+        if (string.IsNullOrWhiteSpace(queriedXml)) return false; // no task or no answer: nothing to compare, do not touch it
+        try
+        {
+            var doc = XDocument.Parse(queriedXml.Trim());
+            var triggers = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Triggers");
+            return triggers is null || !triggers.Elements().Any(e => e.Name.LocalName == "TimeTrigger");
+        }
+        catch (System.Xml.XmlException) { return false; }
+    }
+
+    /// <summary>Service start: re-registers (without running) a task that predates the watchdog triggers. Never throws.</summary>
+    public static bool UpgradeIfNeeded(Action<string> info, Action<string> warn, Func<string, string>? schtasks = null, Action? register = null)
+    {
+        try
+        {
+            schtasks ??= Schtasks;
+            var q = schtasks($"/Query /TN \"{TaskName}\" /XML");
+            var i = q.IndexOf('<');
+            if (!q.StartsWith("exit 0") || i < 0 || !NeedsUpgrade(q[i..])) return false;
+            (register ?? (() => Register(run: false)))();
+            info("startup task: upgraded");
+            return true;
+        }
+        catch (Exception e) { warn($"startup task: upgrade failed: {e.GetType().Name}: {e.Message}"); return false; }
+    }
+
     public static string TaskXml(string userId, string exePath, string workingDirectory)
     {
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
@@ -27,12 +61,26 @@ public static class StartupTask
             new XDeclaration("1.0", "UTF-16", null),
             new XElement(ns + "Task", new XAttribute("version", "1.2"),
                 new XElement(ns + "RegistrationInfo",
-                    new XElement(ns + "Description", "Starts the Shamash PC service at logon.")),
+                    new XElement(ns + "Description", "Starts the Shamash PC service at logon and restarts it if it is not running (every 5 minutes, unlock, wake).")),
                 new XElement(ns + "Triggers",
                     new XElement(ns + "LogonTrigger",
                         new XElement(ns + "Enabled", "true"),
                         new XElement(ns + "UserId", userId),
-                        new XElement(ns + "Delay", "PT10S"))),
+                        new XElement(ns + "Delay", "PT10S")),
+                    // Watchdog: every 5 minutes, forever (no Duration). A start while the service runs exits at the mutex.
+                    new XElement(ns + "TimeTrigger",
+                        new XElement(ns + "Repetition",
+                            new XElement(ns + "Interval", "PT5M"),
+                            new XElement(ns + "StopAtDurationEnd", "false")),
+                        new XElement(ns + "StartBoundary", "2020-01-01T00:00:00"),
+                        new XElement(ns + "Enabled", "true")),
+                    new XElement(ns + "SessionStateChangeTrigger",
+                        new XElement(ns + "Enabled", "true"),
+                        new XElement(ns + "UserId", userId),
+                        new XElement(ns + "StateChange", "SessionUnlock")),
+                    new XElement(ns + "EventTrigger",
+                        new XElement(ns + "Enabled", "true"),
+                        new XElement(ns + "Subscription", WakeSubscription))),
                 new XElement(ns + "Principals",
                     new XElement(ns + "Principal", new XAttribute("id", "Author"),
                         new XElement(ns + "UserId", userId),
