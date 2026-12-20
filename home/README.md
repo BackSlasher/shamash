@@ -22,6 +22,8 @@ Python 3.12, FastAPI, SQLite (stdlib), Jinja2. One process runs two uvicorn serv
 | `HOME_API_PORT` / `HOME_UI_PORT` | `8000` / `8001` | listener ports |
 | `HOME_MODE` | `all` | `all`, `api` or `ui`: run only one listener (for proxies that need one service per port) |
 
+`GET /status.json` on the UI port: read-only JSON for the monitor app (per PC: health, today's disconnect numbers, phones; `?test=1` includes test clients; no secrets). See `docs/home-protocol.md`.
+
 ## Timeline
 
 `/timeline/<clientId>?day=YYYY-MM-DD` on the UI (linked from the client page and the front page; days are Asia/Jerusalem,

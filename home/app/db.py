@@ -286,6 +286,20 @@ class Database:
                 (device_id, start, end)).fetchall()
         return [json.loads(r["json"]) for r in rows]
 
+    def latest_sample(self, device_id: str) -> dict | None:
+        """The newest sample of a device (primary-key range scan, one row)."""
+        with self.lock:
+            r = self.conn.execute("SELECT json FROM samples WHERE device_id=? ORDER BY at DESC LIMIT 1",
+                                  (device_id,)).fetchone()
+        return json.loads(r["json"]) if r else None
+
+    def count_logs_starting(self, cid: str, start: str, end: str, prefix: str) -> int:
+        """Log lines with start <= time < end whose message begins with `prefix` (literal, no wildcards)."""
+        with self.lock:
+            return self.conn.execute(
+                "SELECT COUNT(*) FROM logs WHERE client_id=? AND time >= ? AND time < ? AND substr(message, 1, ?) = ?",
+                (cid, start, end, len(prefix), prefix)).fetchone()[0]
+
     def revoke_phone(self, pid: str) -> None:
         with self.lock, self.conn:
             self.conn.execute("UPDATE phones SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now_iso(), pid))

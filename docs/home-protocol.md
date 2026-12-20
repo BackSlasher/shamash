@@ -254,6 +254,35 @@ every run of 3 or more minutes where the PC has a sample with `linkListening` tr
 not `up`, with start, end, duration, the phone's `pcError` and Wi-Fi at the time; and a summary line for the day
 (minutes PC awake, minutes phone up, minutes both up and linked, minutes of disconnect while awake).
 
+## Status for the monitor app (home server, 2026-12-20)
+
+`GET /status.json` on the **UI** listener (so behind the household client certificate, like every UI page; no
+signature). Read-only, no secrets (no tokens, keys, link records, turn content or mail). Test clients and their phones
+are left out unless `?test=1`. Times are ISO 8601 UTC; "today" is the Asia/Jerusalem day.
+
+```json
+{ "serverTime": "...",
+  "pcs": [ {
+    "id": "c_…", "name": "DESKTOP-…", "lastSeenAt": "...", "version": "0.1.43", "health": "idle",
+    "update": "up to date", "uptimeSeconds": 7356, "lastError": { "at": "...", "stage": "...", "message": "..." } | null,
+    "lastTurnAt": "..." | null, "turnsToday": 3, "costToday": 0.12 | null,
+    "lastSampleAt": "..." | null, "linkListening": true | null, "phoneListeners": 1 | null,
+    "uncleanExitsToday": 0,
+    "today": { "pcAwakeMin": 412, "phoneUpMin": 600, "linkedMin": 400, "disconnectAwakeMin": 7,
+               "disconnects": [ { "start": "...", "end": "...", "minutes": 7, "pcError": "..." } ] },
+    "phones": [ { "id": "p_…", "name": "Pixel 7 Pro", "lastSeenAt": "...", "version": "0.1.42",
+                  "battery": 35, "charging": true, "update": "downloaded 0.1.43",
+                  "lastError": { ... } | null, "lastSampleAt": "..." | null, "pc": "up|down|unpaired" | null,
+                  "screen": "idle" | null } ]
+  } ] }
+```
+
+- `lastSampleAt`, `linkListening`, `phoneListeners`, `pc`, `screen`: from the newest status sample of that device.
+- `uncleanExitsToday`: PC log lines today starting `service: previous run`.
+- `today`: the same numbers and runs as the Timeline page for today (one phone: the first paired phone; the
+  `disconnects` list is per PC with that phone).
+- `costToday`: as on the front page, null if unknown.
+
 ## Pairing UI
 
 The PC's page lists its paired phones (name, version, last seen, battery, revoke) and the outstanding pairing code

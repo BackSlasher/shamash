@@ -591,3 +591,90 @@ def test_timeline_never_shows_the_link_token(env):
     k, cid = enrolled(api)
     post(api, cid, k, "/api/heartbeat", {"version": "1", "link": LINK})
     assert "secrettoken123" not in ui.get(f"/timeline/{cid}").text
+
+
+# ---- GET /status.json ----
+
+def today_samples(n, make):
+    """n one-minute samples from local midnight today (always inside today's Asia/Jerusalem day)."""
+    from datetime import datetime, timedelta
+    from app import timeline
+    base = datetime.now(timeline.TZ).date()
+    start = datetime.strptime(timeline.day_bounds(base)[0], timeline.FMT)
+    return [make((start + timedelta(minutes=i)).strftime(timeline.FMT)) for i in range(n)]
+
+
+def test_status_json_empty(env):
+    r = env[2].get("/status.json")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"serverTime", "pcs"} and body["pcs"] == [] and body["serverTime"].endswith("Z")
+
+
+def test_status_json_shape_numbers_and_no_secrets(env):
+    from datetime import datetime
+    from app import timeline
+    db, api, ui = env
+    k, cid = enrolled(api, "DESKTOP-1")
+    pk, _, _, r = pair(api, k, cid)
+    pid = r.json()["phoneId"]
+    secret = "SUPERSECRETLINKTOKEN123"
+    post(api, cid, k, "/api/heartbeat", {
+        "version": "0.1.43", "health": "idle", "update": "up to date", "uptimeSeconds": 7356,
+        "lastError": {"at": "2026-12-18T10:00:00Z", "stage": "x", "message": "boom"},
+        "lastTurnAt": "2026-12-18T10:00:00Z", "turnsToday": 3,
+        "usageToday": {"input": 1_000_000, "output": 0},
+        "link": {"addresses": ["10.0.0.4"], "port": 1, "certSha256": "ab" * 32, "token": secret}})
+    post(api, pid, pk, "/api/phones/heartbeat", {"version": "0.1.42", "uptimeSeconds": 5,
+                                                 "battery": {"level": 35, "charging": True}, "update": "downloaded 0.1.43"})
+    post(api, cid, k, "/api/samples", {"samples": today_samples(60, pc_sample)})
+    phone = [phone_sample(a, pc="down", err="timeout", screen="error") if 10 <= i < 17 else phone_sample(a)
+             for i, a in enumerate(today_samples(50, lambda a: a))]
+    post(api, pid, pk, "/api/samples", {"samples": phone})
+    day_start, day_end = timeline.day_bounds(datetime.now(timeline.TZ).date())
+    db.add_logs(cid, [(day_start, "Warning", "service: previous run ended uncleanly"),
+                      (day_start, "Warning", "service: previous run ended uncleanly"),
+                      (day_start, "Info", "service: started, previous run mentioned later"),
+                      ("2020-01-01T00:00:00Z", "Warning", "service: previous run old")])
+    body = ui.get("/status.json").json()
+    assert secret not in ui.get("/status.json").text and "link" not in body["pcs"][0]
+    pc = body["pcs"][0]
+    assert pc["id"] == cid and pc["name"] == "DESKTOP-1" and pc["version"] == "0.1.43" and pc["health"] == "idle"
+    assert pc["update"] == "up to date" and pc["uptimeSeconds"] == 7356 and pc["turnsToday"] == 3
+    assert pc["lastError"]["message"] == "boom" and pc["lastTurnAt"] == "2026-12-18T10:00:00Z"
+    assert pc["costToday"] == pytest.approx(4.0)
+    assert pc["lastSampleAt"] == today_samples(60, pc_sample)[-1]["at"]
+    assert pc["linkListening"] is True and pc["phoneListeners"] == 1
+    assert pc["uncleanExitsToday"] == 2
+    # the same numbers as the Timeline functions
+    d = datetime.now(timeline.TZ).date()
+    t = timeline.build(db.samples_between(cid, day_start, day_end), [("Pixel 7 Pro", db.samples_between(pid, day_start, day_end))], d)
+    s = t["phones"][0]["summary"]
+    assert pc["today"]["pcAwakeMin"] == s["pc_awake"] == 60
+    assert (pc["today"]["phoneUpMin"], pc["today"]["linkedMin"], pc["today"]["disconnectAwakeMin"]) == \
+        (s["phone_up"], s["both_linked"], s["disconnected"]) == (50, 43, 7)
+    dc = pc["today"]["disconnects"]
+    assert len(dc) == 1 and dc[0]["minutes"] == 7 and dc[0]["pcError"] == "timeout"
+    assert dc[0]["start"] == today_samples(11, lambda a: a)[10] and dc[0]["end"] == today_samples(18, lambda a: a)[17]
+    ph = pc["phones"][0]
+    assert ph["id"] == pid and ph["name"] == "Pixel 7 Pro" and ph["version"] == "0.1.42"
+    assert ph["battery"] == 35 and ph["charging"] is True and ph["update"] == "downloaded 0.1.43"
+    assert ph["lastError"] is None and ph["pc"] == "up" and ph["screen"] == "idle"
+    assert ph["lastSampleAt"] == today_samples(50, lambda a: a)[-1]
+    # revoked phone and revoked PC drop out
+    db.revoke_phone(pid)
+    assert ui.get("/status.json").json()["pcs"][0]["phones"] == []
+    db.revoke(cid)
+    assert ui.get("/status.json").json()["pcs"] == []
+
+
+def test_status_json_test_clients_hidden(env):
+    db, api, ui = env
+    k, cid = enrolled(api, "real")
+    k2, cid2 = enrolled(api, "fake")
+    db.set_test(cid2, True)
+    assert [p["id"] for p in ui.get("/status.json").json()["pcs"]] == [cid]
+    assert {p["id"] for p in ui.get("/status.json?test=1").json()["pcs"]} == {cid, cid2}
+    # a PC with no heartbeat or samples still renders
+    pc = ui.get("/status.json").json()["pcs"][0]
+    assert pc["lastSampleAt"] is None and pc["linkListening"] is None and pc["today"]["pcAwakeMin"] == 0

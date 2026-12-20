@@ -145,6 +145,60 @@ def create_ui_app(db) -> FastAPI:
                               for p in db.phones_of(cid)},
         })
 
+    @app.get("/status.json")
+    def status_json(request: Request):
+        show_test = request.query_params.get("test") == "1"
+        now = datetime.now(timezone.utc)
+        today = datetime.now(timeline.TZ).date()
+        start, end = timeline.day_bounds(today)
+
+        def iso(minute: int) -> str:
+            local = datetime.combine(today, datetime.min.time(), tzinfo=timeline.TZ) + timedelta(minutes=minute)
+            return local.astimezone(timezone.utc).strftime(timeline.FMT)
+
+        def hm(s: str) -> int:
+            return int(s[:2]) * 60 + int(s[3:])
+
+        pcs = []
+        for c in db.list_clients(show_test):
+            if c["revoked"]:
+                continue
+            hbs = db.recent_heartbeats(c["id"], 1)
+            last = hbs[0]["data"] if hbs else {}
+            sample = db.latest_sample(c["id"]) or {}
+            phones = [p for p in db.phones_of(c["id"]) if not p["revoked_at"]]
+            t = timeline.build(db.samples_between(c["id"], start, end),
+                               [(p["name"], db.samples_between(p["id"], start, end)) for p in phones[:1]], today)
+            tp = t["phones"][0] if t["phones"] else None
+            phone_out = []
+            for p in phones:
+                ps = db.latest_sample(p["id"]) or {}
+                phb = db.recent_phone_heartbeats(p["id"], 1)
+                phone_out.append({
+                    "id": p["id"], "name": p["name"], "lastSeenAt": p["last_seen_at"], "version": p["version"],
+                    "battery": p["battery_level"], "charging": None if p["charging"] is None else bool(p["charging"]),
+                    "update": phb[0]["data"].get("update") if phb else None,
+                    "lastError": json.loads(p["last_error_json"]) if p["last_error_json"] else None,
+                    "lastSampleAt": ps.get("at"), "pc": ps.get("pc"), "screen": ps.get("screen")})
+            pcs.append({
+                "id": c["id"], "name": c["name"], "lastSeenAt": c["last_seen_at"],
+                "version": last.get("version") or c["last_version"], "health": last.get("health"),
+                "update": last.get("update"), "uptimeSeconds": last.get("uptimeSeconds"),
+                "lastError": last.get("lastError"), "lastTurnAt": last.get("lastTurnAt"),
+                "turnsToday": last.get("turnsToday"), "costToday": cost(last.get("usageToday")),
+                "lastSampleAt": sample.get("at"), "linkListening": sample.get("linkListening"),
+                "phoneListeners": sample.get("listeners"),
+                "uncleanExitsToday": db.count_logs_starting(c["id"], start, end, "service: previous run"),
+                "today": {
+                    "pcAwakeMin": tp["summary"]["pc_awake"] if tp else len(t["pc_raw"]),
+                    "phoneUpMin": tp["summary"]["phone_up"] if tp else 0,
+                    "linkedMin": tp["summary"]["both_linked"] if tp else 0,
+                    "disconnectAwakeMin": tp["summary"]["disconnected"] if tp else 0,
+                    "disconnects": [{"start": iso(hm(d["start"])), "end": iso(hm(d["end"])), "minutes": d["minutes"],
+                                     "pcError": d["error"]} for d in tp["disconnects"]] if tp else []},
+                "phones": phone_out})
+        return {"serverTime": now.strftime(timeline.FMT), "pcs": pcs}
+
     @app.get("/timeline/{cid}")
     def timeline_page(request: Request, cid: str, day: str = ""):
         c = client_or_404(cid)
