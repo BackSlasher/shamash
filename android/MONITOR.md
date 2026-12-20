@@ -17,11 +17,11 @@ is protected by a client certificate.
 
 Add the app from this repository's GitHub URL, then in the app's settings:
 
-- Filter release titles by regex: `^Shamash Monitor` (this field matches the release title, not the tag)
-- APK filter (regex): `shamash-monitor-.*\.apk`
+- APK filter (regex): `shamash-monitor-.*\.apk` (no title or tag filter)
 
-Monitor releases are tagged `monitor-v<version>` and are never marked "latest", so they do not affect the kiosk
-app's own updates.
+The monitor ships in the regular Shamash releases (`v<version>`), as a second APK next to the kiosk app's
+`shamash-<version>.apk`, with the same version number. Obtainium will offer an update on every Shamash release,
+even when the monitor itself did not change.
 
 ## Starting and stopping
 
@@ -43,6 +43,6 @@ screen turns on, and when you open the app. Problems come first:
 
 ## Building (maintainers)
 
-`./build.sh :monitor:testDebugUnitTest :monitor:assembleDebug`. Release: `tools/release-monitor.sh [--publish]` with
-`SHAMASH_MONITOR_VERSION_NAME/CODE` (its own version line, separate from `SHAMASH_VERSION_*`). Debug builds also
+`./build.sh :monitor:testDebugUnitTest :monitor:assembleDebug`. Release: the normal `tools/release.sh`, which
+builds and attaches both APKs. Debug builds also
 trust user-installed CAs (for emulator tests with a private CA); release builds trust only system CAs.

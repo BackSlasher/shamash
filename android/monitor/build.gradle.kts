@@ -11,10 +11,10 @@ fun config(name: String): String? =
     providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
         ?: providers.gradleProperty(name).orNull?.takeIf { it.isNotBlank() }
 
-val shamashVersionName: String = config("SHAMASH_MONITOR_VERSION_NAME") ?: "0.1.0"
-val shamashVersionCode: Int = config("SHAMASH_MONITOR_VERSION_CODE")?.toInt() ?: 1
+val shamashVersionName: String = config("SHAMASH_VERSION_NAME") ?: "0.1.0"
+val shamashVersionCode: Int = config("SHAMASH_VERSION_CODE")?.toInt() ?: 1
 
-// Own version line (not SHAMASH_VERSION_*, which belongs to the kiosk app). Same release signing contract as :app (same keystore, so one key for both APKs).
+// Same version and release as the kiosk app (tools/release.sh attaches both APKs to one release). Same signing contract as :app (same keystore).
 val releaseKeystore: String? = providers.environmentVariable("SHAMASH_KEYSTORE_FILE").orNull?.takeIf { it.isNotBlank() }
 
 android {
