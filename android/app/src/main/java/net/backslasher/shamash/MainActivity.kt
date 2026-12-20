@@ -13,7 +13,10 @@ import net.backslasher.shamash.ui.MaintenanceActions
 import net.backslasher.shamash.ui.MaintenanceMenu
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.content.pm.ActivityInfo
 import android.util.Log
+import android.view.OrientationEventListener
+import net.backslasher.shamash.kiosk.UpsideDown
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -302,8 +305,29 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private var reversePortrait = false
+
+    // sensorPortrait never reaches 180 degrees on most devices, so follow gravity ourselves.
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(angle: Int) {
+                val next = UpsideDown.next(reversePortrait, angle)
+                if (next == reversePortrait) return
+                reversePortrait = next
+                requestedOrientation = if (next) ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+
+    override fun onPause() {
+        orientationListener.disable()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (orientationListener.canDetectOrientation()) orientationListener.enable()
         micGranted = hasMic()
         applyMediaVolume()
         if (ShamashConfig.DEFAULT.lockTask && !maintenanceUnlocked) KioskPolicy.enterLockTaskIfPossible(this)
