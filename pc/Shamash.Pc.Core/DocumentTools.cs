@@ -152,6 +152,23 @@ public static class DocumentReader
         return v;
     }
 
+    /// <summary>Text of PDF pages first..last (1-based, clamped to the document), page by page with a "[page N]" line before each; total is the page count.</summary>
+    public static string ReadPdfPages(string path, int first, int last, out int total)
+    {
+        using var pdf = PdfDocument.Open(path);
+        total = pdf.NumberOfPages;
+        first = Math.Max(1, first);
+        last = Math.Min(Math.Max(first, last), total);
+        if (first > total) return "";
+        var sb = new StringBuilder();
+        for (var n = first; n <= last; n++)
+        {
+            if (sb.Length > 0) sb.Append('\n');
+            sb.Append("[page ").Append(n.ToString(CultureInfo.InvariantCulture)).Append(" of ").Append(total.ToString(CultureInfo.InvariantCulture)).Append("]\n").Append(pdf.GetPage(n).Text.Trim()).Append('\n');
+        }
+        return sb.ToString();
+    }
+
     private static string ReadPdf(string path)
     {
         using var pdf = PdfDocument.Open(path);
@@ -230,9 +247,10 @@ public sealed class ReadDocumentTool(IReadOnlyList<string> roots) : IAgentTool
     public string Name => "read_document";
     public string Description =>
         "Reads the text of one document (.docx, .doc, .rtf, .pdf, .xlsx, .txt, .md, .csv) from the user's document folders. " +
-        "path is the full path, or 'folder/name' exactly as search shows it (Desktop/..., Documents/...), or a Hebrew root name (מסמכים, שולחן העבודה). Long text is cut at max_chars.";
+        "path is the full path, or 'folder/name' exactly as search shows it (Desktop/..., Documents/...), or a Hebrew root name (מסמכים, שולחן העבודה). Long text is cut at max_chars. " +
+        "For a PDF, page (1-based) reads just that page and last_page (optional) a range of pages, each headed [page N of TOTAL]; use it to read exactly the page he is looking at. A page with no text means a scanned page: use look_at_screen if it is on the screen.";
     public string InputSchema => """
-        {"type":"object","properties":{"path":{"type":"string","description":"As search shows it (Desktop/..., Documents/...), a Hebrew root name, or a full path"},"max_chars":{"type":"integer","description":"Maximum characters to return, default 6000"}},"required":["path"]}
+        {"type":"object","properties":{"path":{"type":"string","description":"As search shows it (Desktop/..., Documents/...), a Hebrew root name, or a full path"},"max_chars":{"type":"integer","description":"Maximum characters to return, default 6000"},"page":{"type":"integer","description":"PDF only: the page to read, starting at 1"},"last_page":{"type":"integer","description":"PDF only: with page, the last page of a range"}},"required":["path"]}
         """;
 
     public Task<string> RunAsync(JsonElement input, CancellationToken ct) => Task.Run(() => Run(input), ct);
@@ -249,6 +267,18 @@ public sealed class ReadDocumentTool(IReadOnlyList<string> roots) : IAgentTool
         try
         {
             if (new FileInfo(full).Length > MaxFileBytes) return "error: file too large";
+            if (ToolText.GetInt(input, "page") is { } page)
+            {
+                if (!full.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return "error: page is only for PDF files";
+                if (page < 1) return "error: page starts at 1";
+                var last = ToolText.GetInt(input, "last_page") ?? page;
+                last = Math.Clamp(last, page, page + 9);
+                var text = DocumentReader.ReadPdfPages(full, page, last, out var total);
+                if (page > total) return $"error: the document has only {total} pages";
+                return PageTextIsEmpty(text)
+                    ? $"[page {page} of {total}]\nno text on this page (a scanned or picture page); use look_at_screen if it is on the screen"
+                    : ToolText.Truncate(text, max);
+            }
             return ToolText.Truncate(DocumentReader.ReadTextPreferWord(full), max);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or OpenXmlPackageException or NotSupportedException or ArgumentException or IndexOutOfRangeException)
@@ -260,6 +290,10 @@ public sealed class ReadDocumentTool(IReadOnlyList<string> roots) : IAgentTool
             return $"error: could not read file ({e.GetType().Name})";
         }
     }
+
+    /// <summary>True when every "[page N of M]" block carries no text.</summary>
+    public static bool PageTextIsEmpty(string text) =>
+        text.Split('\n').All(l => l.Length == 0 || (l.StartsWith("[page ", StringComparison.Ordinal) && l.EndsWith(']')));
 
     /// <summary>Full path under a root (existing file preferred), or null when outside every root. See <see cref="PathResolver"/>.</summary>
     internal static string? Resolve(string path, IReadOnlyList<string> roots) => PathResolver.ResolveFile(path, roots);

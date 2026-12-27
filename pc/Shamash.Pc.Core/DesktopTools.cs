@@ -32,6 +32,8 @@ public interface IDesktopAutomation
     string? PressKey(string key);
     /// <summary>Alt plus a letter (a dialog mnemonic) to the foreground window; not offered to the model, used by word_recovery for Word's own question. Null on success.</summary>
     string? PressAltLetter(char letter) => "Alt+letter is not supported here";
+    /// <summary>Page number and page count shown by Adobe Acrobat Reader in this window (UI Automation); null when not readable.</summary>
+    ReaderPageInfo? ReaderPage(nint hwnd) => null;
 }
 
 /// <summary>Screenshot of the whole virtual screen, already scaled and PNG-encoded; null when capture is not possible.</summary>

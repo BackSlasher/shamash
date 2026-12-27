@@ -92,6 +92,18 @@ public static class WindowNative
         return list;
     }
 
+    /// <summary>Texts of the child controls of class "Edit", visible or not (Reader keeps its page-number box as a hidden Edit); WM_GETTEXT with a timeout.</summary>
+    public static List<string> ChildEditTexts(nint parent)
+    {
+        var list = new List<string>();
+        EnumChildWindows(parent, (h, _) =>
+        {
+            if (ClassName(h) == "Edit") list.Add(ControlText(h));
+            return true;
+        }, 0);
+        return list;
+    }
+
     public static nint ForegroundWindow() => GetForegroundWindow();
     public static bool IsMinimized(nint hwnd) => IsIconic(hwnd);
 

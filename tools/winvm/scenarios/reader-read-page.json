@@ -1,0 +1,39 @@
+{
+  "name": "reader-read-page",
+  "setup": [
+    "Get-Process Acrobat -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2",
+    "New-Item -Force -ItemType Directory \"$env:USERPROFILE\\Documents\\Reader test\" | Out-Null; Copy-Item -Force \"\\\\host.lan\\Data\\seed\\reader\\Shamash test reader.pdf\" \"$env:USERPROFILE\\Documents\\Reader test\\\"",
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\open-reader.ps1\" -Path \"$env:USERPROFILE\\Documents\\Reader test\\Shamash test reader.pdf\" -Page 3"
+  ],
+  "turns": [
+    {
+      "say": "תקרא לי בבקשה מה כתוב בעמוד שעל המסך",
+      "expect_tools": [
+        "identify_screen_document",
+        "read_document"
+      ],
+      "forbid_tools": [
+        "report_missing_feature"
+      ],
+      "expect_result_prefix": {
+        "identify_screen_document": "program: Acrobat"
+      },
+      "expect_reply_contains": [
+        [
+          "fox",
+          "Marker"
+        ]
+      ]
+    }
+  ],
+  "expect_state": [
+    {
+      "ps": "(Get-Process Acrobat -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0",
+      "equals": "True"
+    }
+  ],
+  "teardown": [
+    "Get-Process Acrobat -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow() }; Start-Sleep 3; Get-Process Acrobat -ErrorAction SilentlyContinue | Stop-Process -Force",
+    "Remove-Item \"$env:USERPROFILE\\Documents\\Reader test\" -Recurse -Force -ErrorAction SilentlyContinue"
+  ]
+}

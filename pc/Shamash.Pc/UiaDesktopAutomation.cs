@@ -65,6 +65,44 @@ public sealed class UiaDesktopAutomation(ILogger? log = null) : IDesktopAutomati
         }
     }
 
+    /// <summary>
+    /// Best effort: an Edit whose name mentions "page" with a numeric value, and a text "of N" or "/ N" near it. Verified on the VM (Reader 26.003, 2026-12-27):
+    /// UI Automation itself shows only panes there (checked), which is why the Win32 Edit comes first.
+    /// </summary>
+    public ReaderPageInfo? ReaderPage(nint hwnd)
+    {
+        try
+        {
+            // Verified on the VM (Reader 26.003): the page box is a hidden Win32 Edit child whose WM_GETTEXT text follows the current page.
+            if (ScreenDocument.PageFromEditTexts(WindowNative.ChildEditTexts(hwnd)) is { } boxPage) return new ReaderPageInfo(boxPage, null);
+            var root = Automation.FromHandle(hwnd);
+            int? page = null, count = null;
+            foreach (var edit in root.FindAllDescendants(root.ConditionFactory.ByControlType(ControlType.Edit)).Take(20))
+            {
+                var name = Safe(() => edit.Properties.Name.ValueOrDefault) ?? "";
+                if (!name.Contains("page", StringComparison.OrdinalIgnoreCase)) continue;
+                var value = Safe(() => edit.Patterns.Value.PatternOrDefault)?.Value.ValueOrDefault;
+                var m = System.Text.RegularExpressions.Regex.Match(value ?? "", @"^\s*(\d+)\s*(?:(?:of|/)\s*(\d+))?");
+                if (!m.Success) continue;
+                page = int.Parse(m.Groups[1].Value);
+                if (m.Groups[2].Success) count = int.Parse(m.Groups[2].Value);
+                break;
+            }
+            if (page is not null && count is null)
+                foreach (var t in root.FindAllDescendants(root.ConditionFactory.ByControlType(ControlType.Text)).Take(200))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(Safe(() => t.Properties.Name.ValueOrDefault) ?? "", @"^\s*(?:of|/)\s*(\d+)\s*$");
+                    if (m.Success) { count = int.Parse(m.Groups[1].Value); break; }
+                }
+            return page is null ? new ReaderPageInfo(null, null, "UI Automation shows no page box in Reader") : new ReaderPageInfo(page, count);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log?.LogWarning(e, "uia: reader page failed");
+            return null;
+        }
+    }
+
     public string? Click(nint hwnd, string name, string? kind)
     {
         try

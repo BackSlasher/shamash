@@ -199,13 +199,14 @@ public sealed class TurnPipeline(ISpeechToText stt, IReplyModel llm, ITextToSpee
         .. SortStore.CreateTools(settings.DocumentRoots, settings.MaxOrganizeFiles),
         new TranslateDocumentTool(settings.DocumentRoots, new ClaudeTranslator(settings.AnthropicApiKey, settings.TranslateModel ?? settings.ClaudeModel)),
         new ReportMissingFeatureTool(desktop?.DataDir ?? HomeKey.DefaultDir(), log),
-        .. DesktopTools(desktop, log),
+        .. DesktopTools(desktop, settings.DocumentRoots, log),
         .. (settings.AllowTextTurns ? (IAgentTool[])[new WaitForTestTool()] : []),
     ];
 
-    private static IEnumerable<IAgentTool> DesktopTools(DesktopServices? desktop, ILogger? log)
+    private static IEnumerable<IAgentTool> DesktopTools(DesktopServices? desktop, IReadOnlyList<string> roots, ILogger? log)
     {
         if (desktop is null) yield break;
+        yield return new IdentifyScreenDocumentTool(desktop.Automation, roots);
         yield return new LookAtScreenTool(desktop.Screen, desktop.Automation, desktop.DataDir, log);
         yield return new ListWindowsTool(desktop.Automation);
         yield return new DescribeWindowTool(desktop.Automation);
@@ -489,7 +490,7 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
         "כשהוא מבקש לפתוח את Outlook, את Word או תיקייה (\"פתח לי את האאוטלוק\", \"תפתח את וורד\", \"פתח לי את התיקייה של התמונות\") או שואל איפה הם, קרא ל-open_program עם program=outlook, word או explorer (ל-explorer אפשר גם folder), ואמור במשפט קצר שהתוכנה מולו, למשל \"האאוטלוק מולך\"; אם התוצאה היא started בלי חלון, אמור שהתוכנה נפתחת ויקח לה רגע. כדי לפתוח מסמך השתמש ב-open_file. " +
         "ההודעות ב-Outlook יכולות לכלול קבצים מצורפים, ו-read_mail מונה אותם. כשהוא שואל על משהו שכתוב בקובץ מצורף (\"מה חוות הדעת שבמייל?\"), קרא ל-save_attachment עם מספר הקובץ ואז ל-read_document עם הנתיב שחזר, ואמור \"שמרתי את הקובץ המצורף ואני קורא אותו\" ואז סכם. אם יש כמה קבצים מצורפים ולא ברור איזה, שאל. אם הכלי אומר שסוג הקובץ לא נתמך, אמור לו בפשטות שאת הקובץ הזה אי אפשר לקרוא. לעולם אל תריץ קובץ מצורף ואל תמחק הודעות. " +
         "אם ביקשו ממך משהו שאף כלי לא יודע לעשות, קרא ל-report_missing_feature עם הבקשה במילים שלו, ואז אמור בקצרה שאת זה אתה עוד לא יודע לעשות ושהבקשה נרשמה. " +
-        "אם הוא מתאר משהו על המסך שהוא לא מבין (חלון שנפתח, שאלה שהמחשב שואל), או שכלי נכשל בלי סיבה ברורה, קרא ל-look_at_screen ואם צריך גם ל-describe_window, ואמור לו בפשטות מה יש על המסך ומה אפשר לעשות. כדי לצאת ממצב כזה עדיף לסגור את החלון (close_window) או ללחוץ על ביטול או לא, מאשר ללחוץ על אישור. אל תלחץ על כפתור שמאשר, מסכים, קונה, מוחק או שולח משהו בלי שהוא אמר כן בבירור. בכלי החלונות הכלליים (list_windows, describe_window, click_control, close_window, press_key) אתה משתמש רק במצבים לא צפויים, לא בשביל Word או Outlook שיש להם כלים משלהם. כששואלים אותך מה כתוב או מה רואים בתמונה, על המסך, בחלון או כאן (בתמונה, על המסך, בחלון, כאן, מה כתוב פה), קרא קודם ל-look_at_screen וקרא מה שצילום המסך מראה; אם התמונה על המסך אבל אין בה טקסט או שהוא קטן מדי לקריאה, אמור זאת בפשטות (\"אני לא רואה טקסט בתמונה\" או \"הכתב קטן מדי בשבילי\") ואל תקרא ל-report_missing_feature, כי הוא רק לבקשות שאף כלי לא יכול לשרת ולא למה שצילום המסך מראה או לא מראה; לעולם אל תענה מהזיכרון על מה שיש בתמונה. " +
+        "אם הוא מתאר משהו על המסך שהוא לא מבין (חלון שנפתח, שאלה שהמחשב שואל), או שכלי נכשל בלי סיבה ברורה, קרא ל-look_at_screen ואם צריך גם ל-describe_window, ואמור לו בפשטות מה יש על המסך ומה אפשר לעשות. כדי לצאת ממצב כזה עדיף לסגור את החלון (close_window) או ללחוץ על ביטול או לא, מאשר ללחוץ על אישור. אל תלחץ על כפתור שמאשר, מסכים, קונה, מוחק או שולח משהו בלי שהוא אמר כן בבירור. בכלי החלונות הכלליים (list_windows, describe_window, click_control, close_window, press_key) אתה משתמש רק במצבים לא צפויים, לא בשביל Word או Outlook שיש להם כלים משלהם. כשהוא מבקש שתקרא או תסביר מה על המסך או את העמוד הזה, ופתוח מסמך (קובץ PDF ב-Adobe Acrobat Reader, או מסמך Word או Excel) והשאלה על הטקסט של המסמך עצמו (לא על תמונה או חלון שהוא לא מבין), קרא קודם ל-identify_screen_document: הוא אומר איזו תוכנה בחזית, מה הנתיב המלא של הקובץ ובקובץ PDF גם כמה עמודים יש ובאיזה עמוד הוא נמצא אם אפשר לדעת. אחר כך קרא ל-read_document עם הנתיב (ב-PDF עם page לעמוד המדויק; אם העמוד לא ידוע, קרא ל-look_at_screen כדי לראות את מספר העמוד שבתיבה בצד, או שאל אותו באיזה עמוד הוא) וקרא לו את הטקסט המדויק, שאמין הרבה יותר מצילום מסך; ל-Word ול-Excel השתמש ב-read_active_document. אם identify_screen_document לא מצליח לזהות, אם הקובץ מחוץ לתיקיות המסמכים, או אם העמוד ב-PDF בלי טקסט (סריקה), חזור ל-look_at_screen. כששואלים אותך מה כתוב או מה רואים בתמונה, על המסך, בחלון או כאן (בתמונה, על המסך, בחלון, כאן, מה כתוב פה), קרא קודם ל-look_at_screen וקרא מה שצילום המסך מראה; אם התמונה על המסך אבל אין בה טקסט או שהוא קטן מדי לקריאה, אמור זאת בפשטות (\"אני לא רואה טקסט בתמונה\" או \"הכתב קטן מדי בשבילי\") ואל תקרא ל-report_missing_feature, כי הוא רק לבקשות שאף כלי לא יכול לשרת ולא למה שצילום המסך מראה או לא מראה; לעולם אל תענה מהזיכרון על מה שיש בתמונה. " +
         "כלי ארוך שלא הסתיים אחרי כרבע דקה עובר לרקע: אם תוצאת כלי אומרת \"still running as job\", אמור במשפט אחד שאתה עדיין עובד על זה ושתדווח כשתסיים (אם צריך זמן, רק \"בערך דקה\"), ואל תקרא לכלי שוב ואל תבטיח דבר אחר; אם התוצאה היא \"job N still running\", אמור שאתה עדיין בודק ואל תפעיל אותו שוב. הודעה בהיסטוריה שמתחילה ב-[הודעת מערכת] היא דיווח על משימה שהסתיימה: ענה על שאלות עליה לפי התוצאה שבה. " +
         GeneralQuestionsRule + " " +
         "השעה והתאריך הנוכחיים כתובים בשורה האחרונה של ההנחיות האלה; על \"מה השעה\", \"איזה יום היום\" ו\"מה התאריך\" ענה מהם בלי כלי ובלי לנחש, בשפה מדוברת (\"השעה שבע ורבע בערב\").";
@@ -617,7 +618,7 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
     {
         var sb = new StringBuilder();
         var uses = new List<ToolUseRequest>();
-        var queries = new List<(string Id, string Query)>();
+        var served = new List<(string Id, string Name, string Input)>();
         var resultChars = new Dictionary<string, int>();
         foreach (var block in content)
         {
@@ -625,17 +626,46 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
             else if (block.TryPickToolUse(out ToolUseBlock? u) && u is not null)
                 uses.Add(new ToolUseRequest(u.ID, u.Name, JsonSerializer.SerializeToElement(u.Input)));
             else if (block.TryPickServerToolUse(out ServerToolUseBlock? s) && s is not null)
-            {
-                var q = s.Input.TryGetValue("query", out var qe) && qe.ValueKind == JsonValueKind.String ? qe.GetString() ?? "" : "";
-                queries.Add((s.ID, q));
-            }
-            else if (block.TryPickWebSearchToolResult(out WebSearchToolResultBlock? r) && r is not null)
-                resultChars[r.ToolUseID] = JsonSerializer.Serialize(r.Content).Length;
+                served.Add((s.ID, ServerToolName(s), ServerToolInput(ServerToolName(s), s.Input)));
+            else if (ServerResult(block) is { } r)
+                resultChars[r.Id] = r.Chars;
         }
-        var searches = queries.Select(x => new ToolCallRecord("web_search",
-            new JsonObject { ["query"] = x.Query }.ToJsonString(TurnJson.Options), 0,
-            resultChars.GetValueOrDefault(x.Id))).ToList();
+        var searches = served.Select(x => new ToolCallRecord(x.Name, x.Input, 0, resultChars.GetValueOrDefault(x.Id))).ToList();
         return (sb.ToString(), uses, searches);
+    }
+
+    private static string ServerToolName(ServerToolUseBlock s)
+    {
+        var e = JsonSerializer.SerializeToElement(s);
+        return e.ValueKind == JsonValueKind.Object && e.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "server_tool" : "server_tool";
+    }
+
+    /// <summary>Compact input for a server tool call: the query for searches and fetches, {"codeChars":N} for code (dynamic filtering), else the key names.</summary>
+    public static string ServerToolInput(string name, IReadOnlyDictionary<string, JsonElement> input)
+    {
+        var o = new JsonObject();
+        if (name == "web_search")
+            o["query"] = input.TryGetValue("query", out var qe) && qe.ValueKind == JsonValueKind.String ? qe.GetString() ?? "" : "";
+        else if (name == "web_fetch")
+            o["url"] = input.TryGetValue("url", out var ue) && ue.ValueKind == JsonValueKind.String ? ue.GetString() ?? "" : "";
+        else if (input.TryGetValue("code", out var ce) && ce.ValueKind == JsonValueKind.String)
+            o["codeChars"] = ce.GetString()!.Length;
+        else if (input.TryGetValue("command", out var cm) && cm.ValueKind == JsonValueKind.String)
+            o["commandChars"] = cm.GetString()!.Length;
+        else
+            o["keys"] = string.Join(",", input.Keys);
+        return o.ToJsonString(TurnJson.Options);
+    }
+
+    /// <summary>A server-side tool result block of any kind (web_search_tool_result, code_execution_tool_result, ...): its tool_use_id and serialized size.</summary>
+    private static (string Id, int Chars)? ServerResult(ContentBlock block)
+    {
+        var e = JsonSerializer.SerializeToElement(block);
+        if (e.ValueKind != JsonValueKind.Object) return null;
+        if (!e.TryGetProperty("type", out var ty) || ty.ValueKind != JsonValueKind.String || !(ty.GetString() ?? "").EndsWith("_tool_result", StringComparison.Ordinal)) return null;
+        if (!e.TryGetProperty("tool_use_id", out var id) || id.ValueKind != JsonValueKind.String) return null;
+        var len = e.TryGetProperty("content", out var c) ? c.GetRawText().Length : 0;
+        return (id.GetString()!, len);
     }
 
     /// <summary>A paused response's content as request blocks: text, and the server_tool_use / web_search_tool_result blocks the API needs back to continue.</summary>
@@ -652,6 +682,8 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
                 assistant.Add(JsonSerializer.Deserialize<ServerToolUseBlockParam>(JsonSerializer.Serialize(s))!);
             else if (block.TryPickWebSearchToolResult(out WebSearchToolResultBlock? r) && r is not null)
                 assistant.Add(JsonSerializer.Deserialize<WebSearchToolResultBlockParam>(JsonSerializer.Serialize(r))!);
+            else if (ServerResult(block) is not null && JsonSerializer.Deserialize<ContentBlockParam>(JsonSerializer.Serialize(block)) is { } other)
+                assistant.Add(other);
         }
         return assistant;
     }
@@ -671,7 +703,7 @@ public sealed class ClaudeReplyModel(string? apiKey, string model, IReadOnlyList
             var (text, uses, searches) = ParseContent(response.Content);
             var ru = response.Usage;
             var usage = new LlmUsage(1, ru.InputTokens, ru.CacheCreationInputTokens ?? 0, ru.CacheReadInputTokens ?? 0, ru.OutputTokens,
-                (int)(ru.ServerToolUse?.WebSearchRequests ?? searches.Count));
+                (int)(ru.ServerToolUse?.WebSearchRequests ?? searches.Count(x => x.Name == "web_search")));
             return new ModelStep(text, uses, response.Content, usage, searches, response.StopReason == StopReason.PauseTurn);
         }
 

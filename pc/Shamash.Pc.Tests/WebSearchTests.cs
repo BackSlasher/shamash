@@ -35,6 +35,33 @@ public class WebSearchTests
         Assert.Equal(1, msg.Usage.ServerToolUse!.WebSearchRequests);
     }
 
+    private const string DynamicFilteringJson = """
+    {"id":"msg_2","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn","stop_sequence":null,
+     "content":[
+      {"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"q1"}},
+      {"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},
+      {"type":"server_tool_use","id":"srvtoolu_2","name":"code_execution","input":{"code":"print(1+1)"}},
+      {"type":"code_execution_tool_result","tool_use_id":"srvtoolu_2","content":{"type":"code_execution_result","stdout":"2\n","stderr":"","return_code":0,"content":[]}},
+      {"type":"text","text":"ok"}],
+     "usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":1}}}
+    """;
+
+    [Fact]
+    public void CodeExecutionSteps_AreRecordedUnderTheirOwnNameWithCompactInput()
+    {
+        var msg = JsonSerializer.Deserialize<Message>(DynamicFilteringJson)!;
+        var (text, uses, searches) = ClaudeReplyModel.ParseContent(msg.Content);
+        Assert.Equal("ok", text);
+        Assert.Empty(uses);
+        Assert.Equal(["web_search", "code_execution"], searches.Select(x => x.Name));
+        Assert.Equal("""{"query":"q1"}""", searches[0].Input);
+        Assert.Equal("""{"codeChars":10}""", searches[1].Input);
+        Assert.All(searches, x => Assert.True(x.ResultChars > 0 || x.Name == "web_search"));
+        Assert.True(searches[1].ResultChars > 20);
+        var echoed = JsonSerializer.Serialize(ClaudeReplyModel.EchoPausedContent(msg.Content));
+        Assert.Contains("code_execution_tool_result", echoed);
+    }
+
     private sealed class Script(params ModelStep[] steps) : IToolConversation
     {
         private int _n;
