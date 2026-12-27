@@ -137,6 +137,7 @@ class HomeClientTest {
         val body = second.body!!.utf8()
         assertTrue(verifies(serverNow.toString(), body, second.headers["X-Shamash-Signature"]!!))
         assertTrue(body.contains("\"battery\":{\"level\":71,\"charging\":true}"))
+        assertFalse(body.contains("chargingNotWell"))
         assertTrue(body.contains("\"lastError\":{\"at\":\"2027-01-15T07:00:00Z\",\"stage\":\"link\",\"message\":\"no PC\"}"))
         assertTrue(body.contains("\"uptimeSeconds\":123"))
         assertEquals(0, server.requestCount - 3) // register + two attempts, no third

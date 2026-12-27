@@ -45,6 +45,8 @@ data class PhoneStatus(
     /** "up", "down", "unpaired" or null. */
     val pc: String? = null,
     val screen: String? = null,
+    /** From the latest sample: "charging", "charging_not_well", "not_charging", "full" or null. */
+    val charge: String? = null,
 )
 
 @Serializable

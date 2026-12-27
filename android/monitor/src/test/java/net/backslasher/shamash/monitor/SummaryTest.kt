@@ -9,8 +9,8 @@ class SummaryTest {
     private val utc = ZoneId.of("UTC")
     private val now = Instant.parse("2026-12-20T14:10:00Z")
 
-    private fun phone(seen: String = "2026-12-20T14:08:00Z", battery: Int? = 87, charging: Boolean? = true, pc: String? = "up") =
-        PhoneStatus(name = "Pixel", lastSeenAt = seen, battery = battery, charging = charging, pc = pc)
+    private fun phone(seen: String = "2026-12-20T14:08:00Z", battery: Int? = 87, charging: Boolean? = true, pc: String? = "up", charge: String? = null) =
+        PhoneStatus(name = "Pixel", lastSeenAt = seen, battery = battery, charging = charging, pc = pc, charge = charge)
 
     private fun pc(
         seen: String? = "2026-12-20T14:09:00Z",
@@ -34,6 +34,12 @@ class SummaryTest {
 
     @Test fun phoneNotCharging() =
         assertEquals("Phone not charging 41% · PC ✓ · last turn 14:02", line(pc(phone = phone(battery = 41, charging = false))))
+
+    @Test fun phoneChargingNotWell() =
+        assertEquals(
+            "Phone on charger but not charging properly 72% · PC ✓ · last turn 14:02",
+            line(pc(phone = phone(battery = 72, charging = true, charge = "charging_not_well"))),
+        )
 
     @Test fun pcOffline() =
         assertEquals("PC offline since 09:12 · Phone ✓ 87% charging", line(pc(seen = "2026-12-20T09:12:00Z")))

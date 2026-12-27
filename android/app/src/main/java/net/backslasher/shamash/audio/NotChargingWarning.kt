@@ -50,13 +50,13 @@ class NotChargingWarning(private val context: Context) {
         tts = null
     }
 
-    private fun speakFallback() {
+    private fun speakFallback(text: String = NOT_CHARGING_TEXT, id: String = "not_charging") {
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context.applicationContext) { status ->
             val t = engine ?: return@TextToSpeech
             if (status != TextToSpeech.SUCCESS) { t.shutdown(); return@TextToSpeech }
             t.language = Locale("he", "IL")
-            t.speak(NOT_CHARGING_TEXT, TextToSpeech.QUEUE_FLUSH, null, "not_charging")
+            t.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         }
         tts = engine
     }

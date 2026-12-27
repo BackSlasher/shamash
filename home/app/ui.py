@@ -179,7 +179,8 @@ def create_ui_app(db) -> FastAPI:
                     "battery": p["battery_level"], "charging": None if p["charging"] is None else bool(p["charging"]),
                     "update": phb[0]["data"].get("update") if phb else None,
                     "lastError": json.loads(p["last_error_json"]) if p["last_error_json"] else None,
-                    "lastSampleAt": ps.get("at"), "pc": ps.get("pc"), "screen": ps.get("screen")})
+                    "lastSampleAt": ps.get("at"), "pc": ps.get("pc"), "screen": ps.get("screen"),
+                    "charge": ps.get("charge")})
             pcs.append({
                 "id": c["id"], "name": c["name"], "lastSeenAt": c["last_seen_at"],
                 "version": last.get("version") or c["last_version"], "health": last.get("health"),

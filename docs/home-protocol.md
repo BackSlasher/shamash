@@ -174,7 +174,7 @@ record fails the turn fails (grey error) and the refresh runs in the background 
 
 ### `POST /api/phones/heartbeat` (signed by the phone)
 
-Request: `{ "version": "0.1.26", "uptimeSeconds": 123, "battery": { "level": 71, "charging": true } | null,
+Request: `{ "version": "0.1.26", "uptimeSeconds": 123, "battery": { "level": 71, "charging": true, "chargingNotWell": true } | null,  // chargingNotWell only when set
 "lastError": { "at": "...", "stage": "link|home|audio", "message": "..." } | null,
 "update": "idle|downloaded <v>|installed <v> at <ISO time>|failed <why>" }`
 Response `200`: `{ "serverTime": "..." }`. Every 5 minutes and at start. This is how the owner sees the phone's
@@ -230,8 +230,19 @@ Client rules (both sides):
   "pc": "up|down|unpaired", "pcAddr": "10.0.0.4" | null, "pcError": "..." | null, "pcUpSince": "..." | null,
   "wifi": { "connected": true, "ssid": "..." | null, "ip": "10.0.0.7" | null },
   "screen": "idle|listening|working|speaking|error|...", "errorKind": "no_network|..." | null, "screenSince": "...",
-  "battery": 71, "charging": true, "homeOk": true }
+  "battery": 71, "charging": true, "charge": "charging", "currentAvg": 412000 | null, "dischargeSign": -1 | null,
+  "homeOk": true }
 ```
+
+- `charge`: `charging`, `charging_not_well`, `not_charging` or `full`. `charging_not_well` = plugged in (so `charging` is
+  still true) but the battery has been draining: BATTERY_PROPERTY_CURRENT_NOW averaged over 5 s windows showed net
+  current out of the battery for 60 s (typically a phone sitting slightly off its Qi coil). It clears after 60 s of
+  zero/inward current, never sooner than 2 minutes after it began, and never applies when the battery is full or
+  at 99% or more. `currentAvg`: the last 5 s average in raw device units (usually microamps), sign as the device reports
+  it, null when the device has no current reading. `dischargeSign`: the sign (1 or -1) the device reports while
+  unplugged, learned automatically (null until learned; from 6 unplugged windows of one sign, or while plugged from
+  6 windows of one sign during which the level rose a point; the first value wins). `charging_not_well` is never
+  reported while it is null.
 
 - `pc`: whether the phone's long-lived `listen` socket to the PC is open at sample time (`unpaired` with no PC record).
   `pcAddr`: the address it is connected to, or the last one tried. `pcError`: the last connect failure since the previous
@@ -250,7 +261,7 @@ its `update` field, besides the latest-value columns on the phone row.
 The client page links a **Timeline** (`/timeline/<clientId>?day=YYYY-MM-DD`, default today, Asia/Jerusalem days): one
 row of 1440 minute cells per lane, PC lanes from the PC's samples (sample present = awake, link listening, a phone
 listener held) and phone lanes from each paired phone's samples (sample present = app running, PC link up, Wi-Fi
-connected, screen grey, charging), hover shows the minute and the raw values. Below it, **Disconnects while awake**:
+connected, screen grey, charging, charging poorly), hover shows the minute and the raw values. Below it, **Disconnects while awake**:
 every run of 3 or more minutes where the PC has a sample with `linkListening` true and the phone has a sample with `pc`
 not `up`, with start, end, duration, the phone's `pcError` and Wi-Fi at the time; and a summary line for the day
 (minutes PC awake, minutes phone up, minutes both up and linked, minutes of disconnect while awake).
@@ -273,6 +284,7 @@ are left out unless `?test=1`. Times are ISO 8601 UTC; "today" is the Asia/Jerus
                "disconnects": [ { "start": "...", "end": "...", "minutes": 7, "pcError": "..." } ] },
     "phones": [ { "id": "p_…", "name": "Pixel 7 Pro", "lastSeenAt": "...", "version": "0.1.42",
                   "battery": 35, "charging": true, "update": "downloaded 0.1.43",
+                  "charge": "charging|charging_not_well|not_charging|full" | null,   // latest sample
                   "lastError": { ... } | null, "lastSampleAt": "..." | null, "pc": "up|down|unpaired" | null,
                   "screen": "idle" | null } ]
   } ] }

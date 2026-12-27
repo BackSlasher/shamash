@@ -67,6 +67,9 @@ class StatusSampler(
             put("screenSince", iso(s.sinceMs))
             put("battery", b?.let { JsonPrimitive(it.level) } ?: JsonNull)
             put("charging", b?.let { JsonPrimitive(it.charging) } ?: JsonNull)
+            put("charge", b?.let { JsonPrimitive(it.charge) } ?: JsonNull)
+            put("currentAvg", b?.currentAvg?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("dischargeSign", b?.dischargeSign?.let { JsonPrimitive(it) } ?: JsonNull)
             put("homeOk", p != null && p.lastHomeContactAt != null && p.lastHomeError == null)
         }.toString()
     }

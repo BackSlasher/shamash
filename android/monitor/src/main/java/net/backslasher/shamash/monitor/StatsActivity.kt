@@ -202,7 +202,7 @@ private fun PcCard(pc: PcStatus, now: Instant) {
             )
             Row2(
                 "Battery",
-                ph.battery?.let { "$it%" + when (ph.charging) { true -> ", charging"; false -> ", not charging"; null -> "" } },
+                ph.battery?.let { "$it%" + when (ph.charging) { true -> if (ph.charge == "charging_not_well") ", on charger but not charging properly" else ", charging"; false -> ", not charging"; null -> "" } },
             )
             Row2("Version", ph.version)
             Row2("Update", ph.update)

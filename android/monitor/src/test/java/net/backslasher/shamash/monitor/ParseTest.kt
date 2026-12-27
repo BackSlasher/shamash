@@ -18,7 +18,7 @@ class ParseTest {
                    "disconnects": [ { "start": "2026-12-20T08:00:00Z", "end": "2026-12-20T08:07:00Z", "minutes": 7, "pcError": null } ] },
         "phones": [ { "id": "p_1", "name": "Pixel 7 Pro", "lastSeenAt": "2026-12-20T14:08:00Z", "version": "0.1.42",
                       "battery": 35, "charging": true, "update": "downloaded 0.1.43",
-                      "lastError": null, "lastSampleAt": null, "pc": null, "screen": "idle" } ]
+                      "lastError": null, "lastSampleAt": null, "pc": null, "screen": "idle", "charge": "charging_not_well" } ]
       } ] }
     """
 
@@ -39,6 +39,7 @@ class ParseTest {
         assertNull(ph.lastError)
         assertNull(ph.pc)
         assertEquals("idle", ph.screen)
+        assertEquals("charging_not_well", ph.charge)
     }
 
     @Test fun emptyAndNullTolerated() {

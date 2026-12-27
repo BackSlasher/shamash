@@ -49,7 +49,7 @@ object StatusReport {
                 add("Last home contact" to ago(p.lastHomeContactAt, i.nowMs))
                 add("Last home error" to (p.lastHomeError ?: "none"))
             }
-            add("Battery" to (i.battery?.let { "${it.level}%, ${if (it.charging) "charging" else "not charging"}" } ?: "unknown"))
+            add("Battery" to (i.battery?.let { "${it.level}%, ${if (!it.charging) "not charging" else if (it.notWell) "on charger, draining" else "charging"}" } ?: "unknown"))
             add("Device owner" to if (i.deviceOwner) "yes" else "no")
             add("Lock task" to "${if (i.lockTaskActive) "active" else "not active"} (configured: ${if (i.lockTaskConfigured) "on" else "off"})")
             add("Update" to i.update)

@@ -76,6 +76,7 @@ def build(pc_samples: list[dict], phones: list[tuple[str, list[dict]]], day: dat
             lane(f"{name}: Wi-Fi connected", ph, lambda s: (s.get("wifi") or {}).get("connected") is True, "#58b"),
             lane(f"{name}: screen grey", ph, lambda s: s.get("screen") == "error", "#888"),
             lane(f"{name}: charging", ph, lambda s: s.get("charging") is True, "#cb2"),
+            lane(f"{name}: charging poorly", ph, lambda s: s.get("charge") == "charging_not_well", "#d62"),
         ]
         bad = [m for m, s in ph.items()
                if s.get("pc") != "up" and m in pc and pc[m].get("linkListening") is True]

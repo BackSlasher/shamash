@@ -113,7 +113,10 @@ class HomeClient(
                 put("version", version)
                 put("uptimeSeconds", uptimeSeconds)
                 put("battery", battery?.let {
-                    buildJsonObject { put("level", it.level); put("charging", it.charging) }
+                    buildJsonObject {
+                        put("level", it.level); put("charging", it.charging)
+                        if (it.notWell) put("chargingNotWell", true)
+                    }
                 } ?: kotlinx.serialization.json.JsonNull)
                 if (update != null) put("update", update)
                 put("lastError", lastError?.let {

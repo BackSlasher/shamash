@@ -96,6 +96,8 @@ private fun summarizePc(pc: PcStatus, now: Instant, zone: ZoneId): String {
             problems += if (seen == null) "Phone never seen" else "Phone offline ${durationText(Duration.between(seen, now))}"
         } else if (phone.charging == false) {
             problems += "Phone not charging" + (pct?.let { " $it" } ?: "")
+        } else if (phone.charge == "charging_not_well") {
+            problems += "Phone on charger but not charging properly" + (pct?.let { " $it" } ?: "")
         } else {
             good += listOfNotNull("Phone ✓", pct, if (phone.charging == true) "charging" else null).joinToString(" ")
         }

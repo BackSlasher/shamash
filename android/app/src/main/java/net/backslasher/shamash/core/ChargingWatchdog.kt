@@ -1,7 +1,26 @@
 package net.backslasher.shamash.core
 
 /** What the battery looks like right now; also what the phone reports to the PC in `hello`. */
-data class BatteryReading(val level: Int, val charging: Boolean)
+data class BatteryReading(
+    val level: Int,
+    val charging: Boolean,
+    /** Battery status FULL (or level 100). */
+    val full: Boolean = false,
+    /** Plugged but the measured current is out of the battery ([ChargeQualityDetector.poor]). */
+    val notWell: Boolean = false,
+    /** Last 5 s average of the battery current in raw device units, sign as reported; null when unsupported. */
+    val currentAvg: Int? = null,
+    /** Learned sign of the current while discharging (1 or -1), null until learned. */
+    val dischargeSign: Int? = null,
+) {
+    /** "charging" | "charging_not_well" | "not_charging" | "full" */
+    val charge: String get() = when {
+        !charging -> "not_charging"
+        notWell -> "charging_not_well"
+        full -> "full"
+        else -> "charging"
+    }
+}
 
 /** Whether the phone is drawing power. [NotCharging] is raised only after the grace period. */
 sealed interface ChargeState {
@@ -9,6 +28,9 @@ sealed interface ChargeState {
 
     /** Unplugged for longer than the grace period; [sinceMillis] is the wall-clock time the outage began. */
     data class NotCharging(val level: Int, val sinceMillis: Long) : ChargeState
+
+    /** Plugged in, but the battery is draining anyway (phone off its coil); see [ChargeQualityDetector]. */
+    data class ChargingNotWell(val level: Int) : ChargeState
 }
 
 /**

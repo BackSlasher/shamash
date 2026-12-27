@@ -272,6 +272,7 @@ class MainActivity : ComponentActivity() {
                 ShamashScreen(
                     model = shown,
                     notCharging = charge as? ChargeState.NotCharging,
+                    chargingNotWell = charge as? ChargeState.ChargingNotWell,
                     unpaired = unpaired,
                     onTap = {
                         if (debugModel != null) debugModel = null

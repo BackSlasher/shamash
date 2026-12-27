@@ -80,6 +80,8 @@ fun ShamashScreen(
     level: () -> Float = { 0f },
     /** Non-null while the phone has been unplugged past the grace period: a banner is drawn over everything. */
     notCharging: ChargeState.NotCharging? = null,
+    /** Non-null while plugged in but draining (phone off its coil): same banner, other text. */
+    chargingNotWell: ChargeState.ChargingNotWell? = null,
     /** True while the phone is not paired with a PC (and the build is not standalone): a notice replaces everything. */
     unpaired: Boolean = false,
 ) {
@@ -182,13 +184,14 @@ fun ShamashScreen(
                 Hint("רגע...")
             }
         }
-        if (notCharging != null) NotChargingBanner(notCharging)
+        if (notCharging != null) NotChargingBanner("הטלפון לא בטעינה, בדוק את הכבל", notCharging.level)
+        else if (chargingNotWell != null) NotChargingBanner("הטלפון על המטען אבל לא נטען כמו שצריך, הזז אותו כך שיונח ישר על המטען", chargingNotWell.level)
     }
 }
 
 /** Full-width yellow-on-black warning at the top. No pointer handling, so touches reach the press-to-talk surface below. */
 @Composable
-private fun BoxScope.NotChargingBanner(state: ChargeState.NotCharging) {
+private fun BoxScope.NotChargingBanner(message: String, level: Int) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Column(
             Modifier
@@ -202,8 +205,8 @@ private fun BoxScope.NotChargingBanner(state: ChargeState.NotCharging) {
                 color = Color.Black, fontSize = 44.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold,
                 textDirection = TextDirection.Rtl, textAlign = TextAlign.Center,
             )
-            BasicText("הטלפון לא בטעינה, בדוק את הכבל", modifier = Modifier.fillMaxWidth(), style = dark)
-            BasicText("סוללה ${state.level}%", modifier = Modifier.fillMaxWidth().padding(top = 8.dp), style = dark)
+            BasicText(message, modifier = Modifier.fillMaxWidth(), style = dark)
+            BasicText("סוללה $level%", modifier = Modifier.fillMaxWidth().padding(top = 8.dp), style = dark)
         }
     }
 }

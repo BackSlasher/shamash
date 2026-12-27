@@ -484,9 +484,10 @@ def pc_sample(at, listening=True, listeners=1):
             "listeners": listeners, "homeOk": True}
 
 
-def phone_sample(at, pc="up", err=None, screen="idle", charging=False):
+def phone_sample(at, pc="up", err=None, screen="idle", charging=False, charge=None):
     return {"at": at, "v": "0.1.42", "pc": pc, "pcError": err, "wifi": {"connected": True, "ssid": "home", "ip": "10.0.0.7"},
-            "screen": screen, "battery": 50, "charging": charging, "homeOk": True}
+            "screen": screen, "battery": 50, "charging": charging, "homeOk": True,
+            **({"charge": charge} if charge else {})}
 
 
 def minutes(first_utc_hour, first_min, n, make):
@@ -585,13 +586,14 @@ def test_timeline_page(env):
         elif 20 <= i < 22:
             phone.append(phone_sample(m, pc="down", err="refused"))
         else:
-            phone.append(phone_sample(m, charging=(i < 5)))
+            phone.append(phone_sample(m, charging=(i < 5), charge="charging_not_well" if 30 <= i < 34 else None))
     post(api, pid, pk, "/api/samples", {"samples": phone})
     r = ui.get(f"/timeline/{cid}?day=2026-12-18")
     assert r.status_code == 200
     page = r.text
     assert "2026-12-17" in page and "Timeline 2026-12-18" in page
     assert "PC awake (60)" in page and "screen grey (7)" in page and "charging (5)" in page
+    assert "charging poorly (4)" in page
     assert "<tr><td>00:10</td><td>00:17</td><td>7</td><td>timeout</td><td>home 10.0.0.7</td></tr>" in page
     assert "refused" not in page.split("Disconnects while awake")[1].split("<script")[0]  # the 2-minute gap is below the 3-minute rule
     assert "PC awake 60 min; phone up 60 min; both up and linked 51 min;" in page
@@ -652,6 +654,7 @@ def test_status_json_shape_numbers_and_no_secrets(env):
     post(api, cid, k, "/api/samples", {"samples": today_samples(60, pc_sample)})
     phone = [phone_sample(a, pc="down", err="timeout", screen="error") if 10 <= i < 17 else phone_sample(a)
              for i, a in enumerate(today_samples(50, lambda a: a))]
+    phone[-1] = phone_sample(phone[-1]["at"], charging=True, charge="charging_not_well")
     post(api, pid, pk, "/api/samples", {"samples": phone})
     day_start, day_end = timeline.day_bounds(datetime.now(timeline.TZ).date())
     db.add_logs(cid, [(day_start, "Warning", "service: previous run ended uncleanly"),
@@ -680,7 +683,7 @@ def test_status_json_shape_numbers_and_no_secrets(env):
     assert dc[0]["start"] == today_samples(11, lambda a: a)[10] and dc[0]["end"] == today_samples(18, lambda a: a)[17]
     ph = pc["phones"][0]
     assert ph["id"] == pid and ph["name"] == "Pixel 7 Pro" and ph["version"] == "0.1.42"
-    assert ph["battery"] == 35 and ph["charging"] is True and ph["update"] == "downloaded 0.1.43"
+    assert ph["charge"] == "charging_not_well" and ph["battery"] == 35 and ph["charging"] is True and ph["update"] == "downloaded 0.1.43"
     assert ph["lastError"] is None and ph["pc"] == "up" and ph["screen"] == "idle"
     assert ph["lastSampleAt"] == today_samples(50, lambda a: a)[-1]
     # revoked phone and revoked PC drop out

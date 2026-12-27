@@ -40,6 +40,16 @@ class StatusSamplerTest {
 
     private fun parse(s: String) = Json.parseToJsonElement(s).jsonObject
 
+    @Test fun chargingNotWellSample() {
+        val o = parse(sampler(battery = BatteryReading(60, true, notWell = true, currentAvg = -420_000, dischargeSign = -1)).build())
+        assertTrue(o["charging"]!!.jsonPrimitive.boolean)
+        assertEquals("charging_not_well", o["charge"]!!.jsonPrimitive.content)
+        assertEquals(-420_000, o["currentAvg"]!!.jsonPrimitive.int)
+        assertEquals(-1, o["dischargeSign"]!!.jsonPrimitive.int)
+        assertEquals("full", parse(sampler(battery = BatteryReading(100, true, full = true)).build())["charge"]!!.jsonPrimitive.content)
+        assertEquals("not_charging", parse(sampler(battery = BatteryReading(50, false)).build())["charge"]!!.jsonPrimitive.content)
+    }
+
     @Test fun shapeWhenUp() {
         val o = parse(sampler().build())
         assertEquals("2027-01-15T08:01:05Z", o["at"]!!.jsonPrimitive.content)
@@ -57,6 +67,9 @@ class StatusSamplerTest {
         assertEquals("2027-01-15T08:00:05Z", o["screenSince"]!!.jsonPrimitive.content)
         assertEquals(71, o["battery"]!!.jsonPrimitive.int)
         assertTrue(o["charging"]!!.jsonPrimitive.boolean)
+        assertEquals("charging", o["charge"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, o["currentAvg"])
+        assertEquals(JsonNull, o["dischargeSign"])
         assertTrue(o["homeOk"]!!.jsonPrimitive.boolean)
     }
 
