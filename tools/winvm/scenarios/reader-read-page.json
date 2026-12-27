@@ -1,7 +1,7 @@
 {
   "name": "reader-read-page",
   "setup": [
-    "Get-Process Acrobat -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2",
+    "Get-Process Acrobat,OUTLOOK,WINWORD -ErrorAction SilentlyContinue | Stop-Process -Force; Remove-Item -Recurse -Force HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Resiliency -ErrorAction SilentlyContinue; Start-Sleep 2",
     "New-Item -Force -ItemType Directory \"$env:USERPROFILE\\Documents\\Reader test\" | Out-Null; Copy-Item -Force \"\\\\host.lan\\Data\\seed\\reader\\Shamash test reader.pdf\" \"$env:USERPROFILE\\Documents\\Reader test\\\"",
     "powershell -NoProfile -ExecutionPolicy Bypass -File \"\\\\host.lan\\Data\\harness\\open-reader.ps1\" -Path \"$env:USERPROFILE\\Documents\\Reader test\\Shamash test reader.pdf\" -Page 3"
   ],

@@ -65,6 +65,12 @@ Existing snapshots:
   8777 firewall rule, no Shamash, no secrets (the `%LocalAppData%\Shamash` config and logs were removed
   before saving; keep it that way, snapshots must never hold `config.json`).
 
+- `win11-office-r2` (2026-12-27): rebuilt after the first Office install's 30-day grace ran out (OSPPREARM reported
+  success but Word kept "Product Activation Failed"). `win11-seeded` + a fresh Office 2016 install + the Outlook profile
+  over the maintainer's PST + Acrobat Reader with the test PDF. Grace runs out about 2027-01-26: rebuild the same way
+  (restore `win11-seeded`, `install-office.ps1`, the Outlook and Reader steps below). `win11-office` (2026-11-27) is the
+  expired predecessor.
+
 - `win11-seeded` (2026-11-27): `win11-base` plus the `tools/seed-docs` corpus (58 files, Hebrew and English, nested
   folders, duplicates, modified times over 3 years) in `C:\Users\shamash\Documents` and 5 files on the Desktop.
   Windows Search had indexed names and (where a filter exists) content within about 5 minutes of the copy and the index
@@ -129,6 +135,13 @@ Files in `tools/winvm/office/`: `config.xml`, `install-office.ps1`, `outlook.prf
      (names listed in `C:\click.txt`, one per line). The wizard does not come back afterwards.
   4. A force-killed Outlook makes the next start ask "start in safe mode?" (hidden in session 0 and hangs COM): delete
      `HKCU:\Software\Microsoft\Office\16.0\Outlook\Resiliency` before launching.
+  Redo notes (2026-12-27): copy `office/outlook-wizard-driver.ps1` to `shared/office/` first and run it through a one-shot
+  scheduled task like Outlook itself (from SSH it runs in session 0 and sees no windows). Each Next page needs a few seconds,
+  so click one or two names per run (`&Next >`, `N&o`, `&Next >`, `&Use Outlook without an email account`, `&Next >`;
+  a `N&o` sent too early is lost and the Add Account page appears: use `< &Back`). The driver's `BM_SETCHECK` on the
+  "Use Outlook without an email account" box leaves Finish disabled; toggle the box twice with a real key
+  (`sendkeys.py 'KEY:spc' 'KEY:spc'`) and press `KEY:ret`. The PRF's `<account>` placeholder must be replaced by a real
+  file name before the import (the PST was copied as `mail.pst`).
   There is no `Windows Messaging Subsystem\Profiles` key for Outlook 2016; the profile lives under `Office\16.0\Outlook\Profiles`.
 - COM check over SSH works once the profile is right: `(New-Object -ComObject Outlook.Application).GetNamespace("MAPI")`
   gives 1 store (`<account>`), the Inbox item count and the unread count via `Items.Restrict("[UnRead] = true")`. `CurrentProfileName` read back empty from SSH, but the store is there. A second `New-Object` while the first
@@ -159,3 +172,13 @@ so every deploy applies the policy that disables the warning for this user:
 about safe mode. The `win11-office` snapshot (re-saved 2026-11-27 03:54) already holds the Outlook profile "Shamash"
 (PST only) but not this policy; set it after a restore. On the owner's PC the policy is deliberately not applied unless
 the prompt proves recurrent there.
+
+### Adobe Acrobat Reader on the VM
+
+`winget install --id Adobe.Acrobat.Reader.64-bit -e --silent --accept-package-agreements --accept-source-agreements` over SSH
+takes about 4 minutes (exit 0, "Restart your PC" is harmless). Set `HKLM\SOFTWARE\Policies\Adobe\Adobe Acrobat\DC\FeatureLockDown`
+`bAcroSuppressUpsell`=1. Copy `shared/seed/reader/Shamash test reader.pdf` to `C:\Users\shamash\Documents\Reader test\`
+(the `reader-read-page` scenario does that itself). The first start shows the license dialog (hidden behind it: the
+"default PDF app" card); click "Accept" with `BM_CLICK` from an interactive scheduled task (same trick as the Outlook
+driver; keyboard focus is not in the dialog). After that Reader opens the PDF without prompts, but a force-kill leaves a
+"Reopen closed PDFs" toast on the next start (harmless; `taskkill` without /F cannot close it from SSH).
